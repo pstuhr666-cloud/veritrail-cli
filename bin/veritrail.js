@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { listFiles, readFiles } from "../src/files.js";
+import { RULES } from "../src/rules.js";
+import { readHuman } from "../src/privacy-yaml.js";
+import { VERSION, scanFiles } from "../src/scan.js";
+
+const args = process.argv.slice(2);
+const cmd = args[0] && !args[0].startsWith("-") ? args.shift() : "scan";
+const flag = (n) => args.includes(n);
+const opt = (n, d) => { const i = args.indexOf(n); return i > -1 && args[i + 1] ? args[i + 1] : d; };
+const tty = process.stdout.isTTY && !flag("--json");
+const c = (code, s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : s);
+const SEV = { risk: ["31", "✗ risk"], warn: ["33", "! warn"], info: ["36", "· info"] };
+
+if (cmd === "explain") {
+  const r = RULES[args[0]];
+  if (!r) { console.log(`Unknown rule. Rules: ${Object.keys(RULES).join(", ")}`); process.exit(2); }
+  console.log(`${c("1", args[0])} · ${r.severity} · ${r.title}\n\nWhy: ${r.why}\n\nFix: ${r.fix}`);
+  process.exit(0);
+}
+if (cmd === "rules") { for (const [id, r] of Object.entries(RULES)) console.log(`${id.padEnd(13)} ${r.severity.padEnd(5)} ${r.title}`); process.exit(0); }
+if (cmd !== "scan") { console.log("Usage: npx veritrail-cli scan [dir] [--json] [--no-write] [--fail-on risk|warn|never]\n       npx veritrail-cli explain <rule>\n       npx veritrail-cli rules"); process.exit(2); }
+
+const root = path.resolve(args.find((a) => !a.startsWith("-") && a !== opt("--fail-on", "") && a !== opt("--out", "")) || ".");
+const started = Date.now();
+const files = readFiles(root, listFiles(root));
+const yamlFile = opt("--out") ? path.resolve(opt("--out")) : path.join(root, "privacy.yaml");
+const { human, vendorIds } = readHuman(path.join(root, "privacy.yaml"));
+const r = scanFiles(files, { name: path.basename(root), human, vendorIds });
+if (!flag("--no-write")) writeFileSync(yamlFile, r.yaml);
+
+if (flag("--json")) {
+  const { yaml, counts, activities, uploads, accounts, ...out } = r;
+  console.log(JSON.stringify(out, null, 2));
+} else {
+  console.log(`${c("32", "◆")} Veritrail ${VERSION} · scanning ${path.relative(process.cwd(), root) || "."} (${r.files} files)\n`);
+  for (const x of r.findings) {
+    const [col, label] = SEV[x.severity];
+    console.log(`${c(col, label.padEnd(6))}  ${c("1", x.rule.padEnd(12))} ${x.title}`);
+    console.log(`        ${c("2", x.file ? `${x.file}${x.line ? ":" + x.line : ""}` : "")}${x.file ? "  " : ""}${x.detail}`);
+  }
+  if (r.builtWith.length) console.log(`\n${c("1", "Built with")}  ${r.builtWith.join(", ")}`);
+  console.log(`${r.builtWith.length ? "" : "\n"}${c("1", "Data map")}  ${r.activities} processing activities · ${r.vendors.length} vendors (${r.vendors.map((v) => v.name).join(", ") || "none"})`);
+  console.log(`${c("1", "Findings")}  ${c("31", r.counts.risk + " risk")} · ${c("33", r.counts.warn + " warn")} · ${c("36", r.counts.info + " info")}`);
+  console.log(flag("--no-write") ? "" : `${c("32", "✓")} wrote ${path.relative(process.cwd(), yamlFile)}`);
+  console.log(c("2", `Run "npx veritrail-cli explain <rule>" for why and how to fix. ${((Date.now() - started) / 1000).toFixed(1)}s`));
+}
+const order = { risk: 0, warn: 1, info: 2 };
+const failOn = opt("--fail-on", "risk");
+const fail = failOn === "never" ? false : r.findings.some((x) => order[x.severity] <= order[failOn]);
+process.exit(fail ? 1 : 0);

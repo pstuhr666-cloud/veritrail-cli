@@ -1,0 +1,33 @@
+{
+  "name": "veritrail-cli",
+  "version": "0.1.0",
+  "description": "Scan your code for personal data flows and generate GDPR documentation (privacy.yaml). The code never leaves your machine.",
+  "type": "module",
+  "bin": {
+    "veritrail-cli": "bin/veritrail.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "FSL-1.1-ALv2",
+  "homepage": "https://veritrail.eu/docs/quickstart/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pstuhr666-cloud/veritrail-cli.git"
+  },
+  "keywords": [
+    "gdpr",
+    "privacy",
+    "dsgvo",
+    "rgpd",
+    "supabase",
+    "security",
+    "scanner"
+  ]
+}

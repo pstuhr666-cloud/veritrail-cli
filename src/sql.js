@@ -1,0 +1,77 @@
+import { classifyField, isPersonObject } from "./pii.js";
+
+// Reads SQL migrations: tables, columns, Row Level Security and retention jobs.
+
+const ident = (s) => s.replace(/["`]/g, "").split(".").pop().toLowerCase();
+
+export function parseSql(files) {
+  const tables = new Map();
+  const rls = new Set();
+  const deletes = [];
+  const openRead = new Set();
+  const publicBuckets = [];
+  for (const f of files.filter((x) => x.path.endsWith(".sql"))) {
+    const t = f.text;
+    const re = /create\s+table\s+(?:if\s+not\s+exists\s+)?([\w."]+)\s*\(/gi;
+    let m;
+    while ((m = re.exec(t))) {
+      const name = ident(m[1]);
+      let depth = 1, i = re.lastIndex;
+      while (i < t.length && depth > 0) { if (t[i] === "(") depth++; else if (t[i] === ")") depth--; i++; }
+      const body = t.slice(re.lastIndex, i - 1).replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
+      const columns = splitTop(body).map((c) => c.trim()).filter((c) => c && !/^(primary|unique|constraint|foreign|check|exclude)\b/i.test(c))
+        .map((c) => ident(c.split(/\s+/)[0]));
+      const line = t.slice(0, m.index).split("\n").length;
+      const schema = (m[1].includes(".") ? m[1].split(".")[0] : "public").replace(/"/g, "").toLowerCase();
+      tables.set(name, { name, schema, columns, file: f.path, line });
+    }
+    for (const r of t.matchAll(/alter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?([\w."]+)\s+enable\s+row\s+level\s+security/gi)) rls.add(ident(r[1]));
+    for (const d of t.matchAll(/delete\s+from\s+([\w."]+)/gi)) deletes.push(ident(d[1]));
+    for (const p of t.matchAll(/create\s+policy\s+[^;]*?\s+on\s+([\w."]+)\s+(?:as\s+\w+\s+)?(?:for\s+(select|all)\s+)?(?:to\s+[\w,\s]+?\s+)?using\s*\(\s*true\s*\)/gi)) openRead.add(ident(p[1]));
+    for (const b of t.matchAll(/insert\s+into\s+storage\.buckets\s*\([^)]*\)\s*values\s*\(\s*'([\w-]+)'\s*,\s*'[\w-]+'\s*,\s*true/gi)) publicBuckets.push({ bucket: b[1], file: f.path, line: t.slice(0, b.index).split("\n").length });
+    for (const c of t.matchAll(/cron\.schedule\s*\(([\s\S]*?)\)\s*;/gi)) for (const d of c[1].matchAll(/delete\s+from\s+([\w."]+)/gi)) deletes.push(ident(d[1]) + "#cron");
+  }
+  // Prisma models: model User { email String ... }
+  for (const f of files.filter((x) => x.path.endsWith(".prisma"))) {
+    for (const m of f.text.matchAll(/^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm)) {
+      const columns = m[2].split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("//") && !l.startsWith("@@")).map((l) => l.split(/\s+/)[0]);
+      const map = m[2].match(/@@map\(\s*"([\w]+)"/);
+      const name = (map ? map[1] : m[1]).toLowerCase();
+      tables.set(name, { name, schema: "public", columns, file: f.path, line: f.text.slice(0, m.index).split("\n").length + 1, orm: "prisma" });
+    }
+  }
+  // Drizzle tables: pgTable("users", { email: text("email") })
+  for (const f of files.filter((x) => /\.(t|j)s$/.test(x.path) && /(pg|mysql|sqlite)Table\(/.test(x.text))) {
+    for (const m of f.text.matchAll(/(?:pg|mysql|sqlite)Table\(\s*["'`](\w+)["'`]\s*,\s*\{([\s\S]*?)\}\s*[,)]/g)) {
+      const columns = [...m[2].matchAll(/^\s*(\w+)\s*:/gm)].map((c) => c[1]);
+      const name = m[1].toLowerCase();
+      if (!tables.has(name)) tables.set(name, { name, schema: "public", columns, file: f.path, line: f.text.slice(0, m.index).split("\n").length, orm: "drizzle" });
+    }
+  }
+  const out = [];
+  for (const tb of tables.values()) {
+    let fields = tb.columns.map((c) => ({ column: c, pii: classifyField(c) })).filter((x) => x.pii);
+    const personTable = isPersonObject(tb.name) || /^(.*_)?(user|customer|patient|member|profile|applicant|employee|lead|contact|booking|candidate)s?$/.test(tb.name);
+    // A bare "name" column only counts when the table is about people or holds other personal fields.
+    if (!personTable && fields.every((x) => x.pii.category === "name")) fields = [];
+    const financial = /^(.*_)?(transactions?|payments?|posteringer|bank_?lines?|statements?)$/.test(tb.name);
+    if (financial && !fields.length) fields = [{ column: "(transaction lines)", pii: { category: "financial_records", special: false } }];
+    out.push({ ...tb, openRead: false, rls: rls.has(tb.name), personal: fields.length > 0 || personTable, fields,
+      retentionJob: deletes.includes(tb.name + "#cron"), deletedSomewhere: deletes.includes(tb.name) });
+  }
+  for (const t of out) t.openRead = openRead.has(t.name);
+  out.openRead = openRead;
+  out.publicBuckets = publicBuckets;
+  return out;
+}
+
+function splitTop(body) {
+  const parts = []; let depth = 0, cur = "";
+  for (const ch of body) {
+    if (ch === "(") depth++;
+    if (ch === ")") depth--;
+    if (ch === "," && depth === 0) { parts.push(cur); cur = ""; } else cur += ch;
+  }
+  if (cur.trim()) parts.push(cur);
+  return parts.map((p) => p.replace(/--.*$/gm, ""));
+}

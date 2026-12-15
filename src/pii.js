@@ -1,0 +1,28 @@
+// Recognises personal data from field and variable names (English, Danish, German, French).
+
+const RULES = [
+  ["national_id", /^(cpr|cpr_?nr|cpr_?nummer|ssn|social_security|personnummer|personal_?id|national_?id|steuer_?id|nir)$/i, true],
+  ["health", /(health|patient|diagnos|symptom|journal|medical|medic|allerg|treatment|behandling|helbred|gesundheit|sante)/i, true],
+  ["email", /(^|_)(e_?mail|mail|email_address|contact_email|invoice_email)$/i],
+  ["phone", /(phone|mobile|tlf|telefon|telephone|handy|portable)/i],
+  ["name", /^(name|full_?name|first_?name|last_?name|given_?name|family_?name|display_?name|navn|fornavn|efternavn|vorname|nachname|nom|prenom|contact_?name|customer_?name)$/i],
+  ["address", /(address|adresse|street|postcode|post_?code|zip|postal|city_and_zip|anschrift)/i],
+  ["birth_date", /(birth|dob|fodsel|fødsel|geburt|naissance)/i],
+  ["ip_address", /^(ip|ip_?address|remote_?addr|user_?agent)$/i],
+  ["location", /^(lat|latitude|lng|lon|longitude|geo|location|coords?)$/i],
+  ["financial", /(iban|account_?number|kontonummer|card_?number|bank_?account|salary|loen|løn|gehalt)/i],
+  ["credentials", /^(password|passwd|pwd|password_?hash)$/i],
+];
+
+const PERSON_OBJECTS = /^(user|users|customer|customers|client|patient|patients|member|members|profile|profiles|applicant|applicants|employee|employees|lead|leads|contact|contacts|person|people|booking|bookings|candidate|candidates)$/i;
+
+/** Classifies a field name. Returns { category, special } or null. */
+export function classifyField(name) {
+  const n = String(name).replace(/["`'\[\]]/g, "").replace(/([a-z])([A-Z])/g, "$1_$2");
+  for (const [category, re, special] of RULES) if (re.test(n)) return { category, special: Boolean(special) };
+  return null;
+}
+
+export const isPersonObject = (name) => PERSON_OBJECTS.test(String(name).replace(/^(req|request)\./, ""));
+
+export const SPECIAL = new Set(["national_id", "health"]);
