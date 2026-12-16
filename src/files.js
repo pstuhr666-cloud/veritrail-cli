@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import path from "node:path";
 
 const SKIP_DIRS = new Set(["node_modules", ".git", ".next", ".next.nosync", "dist", "build", "out", "coverage", ".vercel", ".turbo", ".cache", "vendor", "__pycache__", ".venv", "venv", ".data"]);
-const TEXT_EXT = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".astro", ".html", ".py", ".sql", ".json", ".toml", ".yaml", ".yml", ".env", ".example", ".md", ".prisma", ".rb", ".php", ".go"]);
+const TEXT_EXT = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".astro", ".html", ".py", ".sql", ".json", ".toml", ".yaml", ".yml", ".env", ".example", ".md", ".prisma", ".rb", ".php", ".go", ".sh", ".csv"]);
 const MAX_BYTES = 600_000;
 /** A file that starts with this comment is skipped, e.g. a vendored copy of the rules themselves. */
 const IGNORE_MARK = /veritrail-ignore-file/;
@@ -62,9 +62,12 @@ function walk(root, rel) {
   return out;
 }
 
-/** Turns in-memory text into the scanner's file shape. Large and binary files are skipped. */
+/** Minified or bundled JavaScript/CSS (e.g. a vendored editor): not written by people, and very long lines are slow to scan. */
+const isMinified = (p, text) => /\.min\.(m?js|css)$/.test(p) || (/\.(m?js|cjs|css)$/.test(p) && /[^\n]{5000}/.test(text));
+
+/** Turns in-memory text into the scanner's file shape. Large, binary and minified files are skipped. */
 export function toFile(p, text) {
-  if (text.length > MAX_BYTES || text.includes("\u0000") || IGNORE_MARK.test(text.slice(0, 300))) return null;
+  if (text.length > MAX_BYTES || text.includes("\u0000") || IGNORE_MARK.test(text.slice(0, 300)) || isMinified(p, text)) return null;
   return { path: p, text, lines: text.split(/\r?\n/) };
 }
 
@@ -76,7 +79,7 @@ export function readFiles(root, files) {
       const st = statSync(path.join(root, f));
       if (st.size > MAX_BYTES) continue;
       const text = readFileSync(path.join(root, f), "utf8");
-      if (text.includes("\u0000") || IGNORE_MARK.test(text.slice(0, 300))) continue;
+      if (text.includes("\u0000") || IGNORE_MARK.test(text.slice(0, 300)) || isMinified(f, text)) continue;
       out.push({ path: f, text, lines: text.split(/\r?\n/) });
     } catch { /* unreadable: skip */ }
   }

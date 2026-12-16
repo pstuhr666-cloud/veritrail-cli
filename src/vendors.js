@@ -1,6 +1,8 @@
 // Vendor catalogue: who receives data, where the company is, and the transfer basis.
 // transfer: "eu" = EU/EEA company, "dpf" = certified under the EU-US Data Privacy Framework (verified list),
-//           "check" = non-EU company – check the DPF list or sign SCCs before relying on it.
+//           "check" = non-EU company – check the DPF list or sign SCCs before relying on it,
+//           "local" = a device on the user's own network (no transfer, but someone else may see or hear the data).
+// subjects: "children" when the source is known to hold data about children (stricter rules, Art. 8 and recital 38).
 
 export const VENDORS = [
   // Databases, backends and hosting
@@ -26,10 +28,19 @@ export const VENDORS = [
   { id: "mailchimp", name: "Mailchimp (Intuit)", country: "US", transfer: "dpf", category: "email", prefixes: ["@mailchimp/"] },
   { id: "twilio", name: "Twilio", country: "US", transfer: "dpf", urls: ["api.twilio.com"], category: "sms", packages: ["twilio"] },
   // AI
-  { id: "openai", name: "OpenAI", country: "US", transfer: "check", category: "ai", packages: ["openai", "@ai-sdk/openai"], urls: ["api.openai.com"], env: ["OPENAI_API_KEY"] },
+  { id: "openai", name: "OpenAI", country: "US", transfer: "check", category: "ai", packages: ["openai", "@ai-sdk/openai"], prefixes: ["@openai/"], urls: ["api.openai.com"], env: ["OPENAI_API_KEY"] },
   { id: "anthropic", name: "Anthropic", country: "US", transfer: "check", category: "ai", packages: ["@anthropic-ai/sdk", "@ai-sdk/anthropic"], urls: ["api.anthropic.com"], env: ["ANTHROPIC_API_KEY"] },
   { id: "google-ai", name: "Google Gemini", country: "US", transfer: "dpf", category: "ai", packages: ["@google/generative-ai", "@google/genai", "@ai-sdk/google"], env: ["GEMINI_API_KEY", "GOOGLE_API_KEY"] },
   { id: "mistral", name: "Mistral AI", country: "FR", transfer: "eu", category: "ai", packages: ["@mistralai/mistralai", "@ai-sdk/mistral"], env: ["MISTRAL_API_KEY"] },
+  // Google Workspace APIs (one entry per API when the code shows which; otherwise the general one)
+  { id: "google-calendar", name: "Google Calendar", country: "US", transfer: "dpf", category: "productivity", packages: ["@googleapis/calendar"], code: [/google\.calendar\(/, /googleapis\.com\/calendar\//] },
+  { id: "google-drive", name: "Google Drive", country: "US", transfer: "dpf", category: "productivity", packages: ["@googleapis/drive"], code: [/google\.drive\(/, /googleapis\.com\/(upload\/)?drive\//] },
+  { id: "gmail", name: "Gmail", country: "US", transfer: "dpf", category: "email", packages: ["@googleapis/gmail"], code: [/google\.gmail\(/, /gmail\.googleapis\.com/] },
+  { id: "google-apis", name: "Google APIs (Calendar, Drive, Gmail …)", country: "US", transfer: "dpf", category: "productivity", packages: ["googleapis", "google-auth-library"], prefixes: ["@googleapis/"] },
+  // Devices on the local network
+  { id: "google-cast", name: "Google Cast / Google Home speaker", country: "Local network (Google device)", transfer: "local", category: "device", packages: ["castv2-client", "castv2", "chromecast-api", "nodecast-js", "@homebridge/castv2"] },
+  // Danish public platforms as data sources
+  { id: "aula", name: "Aula (Danish school platform)", country: "DK", transfer: "eu", category: "source", subjects: "children", urls: ["aula.dk"], code: [/\baula-(cli|mcp)\b/, /\bgo-aula\b/] },
   // Spreadsheets and no-code stores
   { id: "google-sheets", name: "Google Sheets", country: "US", transfer: "dpf", category: "spreadsheet", packages: ["google-spreadsheet"], code: [/sheets\.spreadsheets\.values\.(append|update|batchUpdate)/, /google\.sheets\(/] },
   { id: "airtable", name: "Airtable", country: "US", transfer: "check", category: "spreadsheet", packages: ["airtable"], urls: ["api.airtable.com"] },
@@ -99,6 +110,8 @@ export function detectVendors(files) {
       if (/^\.env/.test(base)) for (const name of v.env || []) { const ln = lineOf(f, name + "="); if (ln) hit(v, f.path, ln, `env ${name}`); }
     }
   }
+  // The general Google APIs entry only when no specific Google API was recognised.
+  if (found.has("google-apis") && ["google-calendar", "google-drive", "gmail", "google-sheets"].some((id) => found.has(id))) found.delete("google-apis");
   return [...found.values()];
 }
 

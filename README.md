@@ -21,8 +21,8 @@ npx veritrail-cli rules                # all rules
 
 - **Database** – SQL migrations: tables with personal data, whether Row Level Security is on, policies that let everyone read (`using (true)`), and deletion jobs.
 - **Personal data** – fields recognised by name in English, Danish, German and French: email, phone, name, address, national ID numbers, health, IP, location, financial data.
-- **Vendors** – about 50 services (Supabase, Stripe, Vercel, OpenAI, Anthropic, Resend, Google Sheets, Airtable, Sentry and more) found in `package.json`, imports, URLs, environment variable names and config files, with country and transfer basis.
-- **Risky patterns** – personal data in logs, in `localStorage`, or in URLs to third parties; secrets exposed to the browser or committed; national ID numbers in test data; non-EU cloud regions; public storage buckets; data sent to AI providers; missing account deletion and retention rules.
+- **Vendors** – about 60 services (Supabase, Stripe, Vercel, OpenAI, Anthropic, Resend, Google Sheets, Google Calendar, Airtable, Sentry and more) found in `package.json`, imports, URLs, environment variable names and config files, with country and transfer basis.
+- **Risky patterns** – personal data in logs, in `localStorage`, or in URLs to third parties; secrets exposed to the browser or committed (API keys, private keys, database passwords – values are never shown); hard-coded passwords; tokens saved to files; real-looking emails and phone numbers in seed data; data about children; national ID numbers in test data; non-EU cloud regions; public storage buckets; data sent to AI providers; missing account deletion and retention rules.
 - **AI tool fingerprints** – Lovable, Bolt, Cursor, Claude Code and Copilot, written to `built_with`.
 
 Files ignored by git (`.env.local`, build output) are never read. `node_modules`, lock files and large files are skipped.

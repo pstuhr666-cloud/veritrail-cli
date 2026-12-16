@@ -1,16 +1,24 @@
 import { parseSql } from "./sql.js";
 import { detectVendors } from "./vendors.js";
 import { runRules } from "./rules.js";
-import { buildYaml } from "./privacy-yaml.js";
+import { buildYaml, parseHuman } from "./privacy-yaml.js";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 const ORDER = { risk: 0, warn: 1, info: 2 };
 
 /**
  * Scans files that are already read ([{ path, text, lines }]) and returns findings, the data map and privacy.yaml.
  * Pure: no disk or network, so the CLI and the app share it.
  */
-export function scanFiles(files, { name = "system", human = new Map(), vendorIds = null } = {}) {
+export function scanFiles(files, { name = "system", human, vendorIds } = {}) {
+  // Without values from the caller, use the privacy.yaml in the scanned files (e.g. a repository fetched from GitHub).
+  if (human === undefined) {
+    const own = files.find((f) => f.path === "privacy.yaml");
+    const parsed = own ? parseHuman(own.text) : { human: new Map(), vendorIds: null };
+    human = parsed.human;
+    if (vendorIds === undefined) vendorIds = parsed.vendorIds;
+  }
+  if (vendorIds === undefined) vendorIds = null;
   const tables = parseSql(files);
   const vendors = detectVendors(files);
   const accountsFile = files.find((x) => /\.auth\.(signUp|signInWithPassword|signInWithOtp|signInWithOAuth)\(/.test(x.text));

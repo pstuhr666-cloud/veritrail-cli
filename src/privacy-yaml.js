@@ -8,12 +8,11 @@ const isPersonName = (n) => isPersonObject(n) || /(booking|appointment|reservati
 const q = (s) => (/^[\w./@:+-]+$/.test(String(s)) ? String(s) : JSON.stringify(String(s)));
 const list = (a) => `[${a.map(q).join(", ")}]`;
 
-/** Reads human-filled values from an existing privacy.yaml, keyed by section and id. */
-export function readHuman(file) {
+/** Reads human-filled values from privacy.yaml text, keyed by section and id ("processing:bookings.purpose"). */
+export function parseHuman(text) {
   const human = new Map(), vendorIds = new Set();
-  if (!existsSync(file)) return { human, vendorIds: null };
   let section = "", id = "top";
-  for (const raw of readFileSync(file, "utf8").split(/\r?\n/)) {
+  for (const raw of String(text).split(/\r?\n/)) {
     const top = raw.match(/^(\w+):/);
     if (top) { section = top[1]; id = section; }
     const item = raw.match(/^\s*-\s*id:\s*(\S+)/);
@@ -22,6 +21,12 @@ export function readHuman(file) {
     if (kv && !/^"?TODO/.test(kv[2])) human.set(`${id}.${kv[1]}`, kv[2]);
   }
   return { human, vendorIds };
+}
+
+/** Reads human-filled values from an existing privacy.yaml file on disk. */
+export function readHuman(file) {
+  if (!existsSync(file)) return { human: new Map(), vendorIds: null };
+  return parseHuman(readFileSync(file, "utf8"));
 }
 
 export function buildYaml({ system, builtWith = [], tables, vendors, uploads = [], accounts, findings, version, human }) {

@@ -1,6 +1,6 @@
 {
   "name": "veritrail-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Scan your code for personal data flows and generate GDPR documentation (privacy.yaml). The code never leaves your machine.",
   "type": "module",
   "bin": {

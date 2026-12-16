@@ -20,6 +20,11 @@ export const RULES = {
   "VT-VEN-002": { severity: "warn", title: "Vendor not yet in privacy.yaml", why: "Every recipient of personal data belongs in the record of processing activities.", fix: "Run veritrail scan to update privacy.yaml, then review the vendor entry." },
   "VT-RET-001": { severity: "warn", title: "Personal data with no retention rule", why: "GDPR requires personal data to be deleted when it is no longer needed. Without a deletion job, data is kept forever.", fix: "Schedule deletion, e.g. with pg_cron: select cron.schedule('cleanup', '0 3 * * *', $$delete from <table> where created_at < now() - interval '24 months'$$);" },
   "VT-FONT-001": { severity: "warn", title: "Third-party request before consent", why: "Loading fonts, tags or pixels from another company's servers sends the visitor's IP address to them without consent (cf. Regional Court of Munich, 2022).", fix: "Self-host fonts (e.g. next/font) and load analytics or pixels only after consent." },
+  "VT-SEC-002": { severity: "warn", title: "Hard-coded password or credential", why: "A password or test key written in the code ends up in every copy of the repository and is easy to reuse against the real system.", fix: "Read it from an environment variable or a secrets manager, change the password, and keep only clearly fake values in examples." },
+  "VT-STORE-002": { severity: "warn", title: "Tokens or credentials saved to disk", why: "Session tokens, refresh tokens and credentials in a file give full access to the accounts behind them – for anyone who can read the disk, the backup or the NAS.", fix: "Keep the folder private and encrypted, limit who can read it, and delete tokens when they are no longer needed. Document where they are stored." },
+  "VT-PII-001": { severity: "warn", title: "Real-looking personal data in test or seed data", why: "Email addresses and phone numbers in seed files and fixtures are often copied from real people – and are then shared with everyone who can read the repository.", fix: "Replace them with clearly fake data (e.g. name@example.com) or generate them with a library such as Faker." },
+  "VT-CHILD-001": { severity: "warn", title: "Data about children", why: "Children's data has stronger protection under GDPR (Art. 8, recital 38). Sending it to more systems – especially AI providers outside the EU – usually needs a risk assessment (DPIA) and a clear legal basis.", fix: "Map every place the data goes in privacy.yaml, keep it to what is needed, prefer EU or local processing, and do a DPIA before sharing it with others." },
+  "VT-DEV-001": { severity: "info", title: "Personal data shown or played on a shared device", why: "Data read aloud on a smart speaker or shown on a TV can be heard or seen by anyone in the room, and the device belongs to a third party.", fix: "Limit what is played, avoid names and sensitive details, and let the user choose the device and time." },
   "VT-DSR-001": { severity: "info", title: "No account deletion path found", why: "Users have the right to erasure. Without a deletion function the request has to be handled by hand in the database.", fix: "Add a 'delete my account' action that removes the user's data (and auth user) across tables." },
 };
 
@@ -28,6 +33,9 @@ const SECRET_KEY = /(SECRET|PRIVATE|SERVICE_ROLE|PASSWORD|PASSWD|TOKEN|API_KEY|_
 const PUBLIC_KEY = /^(NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)|PUBLISHABLE|ANON_KEY|_URL$|PROJECT_ID/;
 const f = (rule, file, line, detail) => ({ rule, severity: RULES[rule].severity, title: RULES[rule].title, file, line, detail });
 const CODE = /\.(m?[jt]sx?|cjs|vue|svelte|astro|py|rb|php|go)$/;
+
+/** The clearest evidence for a vendor: code or a package before an env example (which may only be a comment). */
+const best = (v) => v.evidence.find((e) => !/(^|\/)\.env/.test(e.file)) || v.evidence[0];
 
 export function runRules({ files, tables, vendors, existingVendorIds }) {
   const out = [];
@@ -96,20 +104,110 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
 
   // VT-SEC-001: secrets exposed to the browser or committed
   const PUBLIC_SECRET = /\b(NEXT_PUBLIC|VITE|EXPO_PUBLIC|REACT_APP|PUBLIC)_[A-Z0-9_]*(SECRET|SERVICE_ROLE|PRIVATE|PASSWORD|SK_)[A-Z0-9_]*/;
+  // Tests, fixtures and mocks name secrets on purpose (e.g. to test a scanner); there they are not an exposure.
+  const testish = (p) => isTestFile(p) || /(^|\/)(__fixtures__|__mocks__|testdata|e2e|mocks?)\//i.test(p);
   for (const x of files) {
     const base = x.path.split("/").pop();
+    const inTest = testish(x.path);
     x.lines.forEach((l, i) => {
-      const m = l.match(PUBLIC_SECRET);
+      const m = !inTest && l.match(PUBLIC_SECRET);
       if (m) out.push(f("VT-SEC-001", x.path, i + 1, `${m[0]} is exposed to the browser`));
-      if (/sk_live_[0-9a-zA-Z]{12,}/.test(l)) out.push(f("VT-SEC-001", x.path, i + 1, "Live Stripe secret key in the code (value hidden)"));
+      if (/sk_live_[0-9a-zA-Z]{12,}/.test(l)) out.push(f(inTest ? "VT-SEC-002" : "VT-SEC-001", x.path, i + 1, "Live Stripe secret key in the code (value hidden)"));
       const jwt = l.match(/eyJ[A-Za-z0-9_-]{10,}\.([A-Za-z0-9_-]{20,})\.[A-Za-z0-9_-]{10,}/);
-      if (jwt) { try { if (/service_role/.test(Buffer.from(jwt[1], "base64").toString())) out.push(f("VT-SEC-001", x.path, i + 1, "Supabase service_role key in the code (value hidden)")); } catch { /* not a JWT */ } }
+      if (jwt) { try { const payload = Buffer.from(jwt[1], "base64").toString(); if (/service_role/.test(payload) && !/supabase-demo/.test(payload)) out.push(f(inTest ? "VT-SEC-002" : "VT-SEC-001", x.path, i + 1, "Supabase service_role key in the code (value hidden)")); } catch { /* not a JWT */ } }
     });
     if (/^\.env(\.(local|production|development))?$/.test(base)) {
       const secrets = x.lines.map((l) => l.match(/^\s*([A-Z0-9_]+)\s*=\s*\S{6,}/)).filter((m) => m && SECRET_KEY.test(m[1]) && !PUBLIC_KEY.test(m[1])).map((m) => m[1]);
       if (secrets.length) out.push(f("VT-SEC-001", x.path, 1, `${base} is committed with secret values: ${secrets.slice(0, 4).join(", ")} (values hidden)`));
     }
   }
+
+  // VT-SEC-001 (more key types) and VT-SEC-002 (hard-coded passwords, test keys, local database passwords)
+  const PLACEHOLDER = /\[[A-Z_-]+\]|x{4,}|\.\.\.|<[^>]*>|your[_-]?|example|placeholder|changeme|dummy|fake|sample|redacted|\*{3,}|0{8,}|1234567/i;
+  const KEYS = [
+    [/\bsk-ant-[A-Za-z0-9_-]{20,}/, "Anthropic API key"],
+    [/\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{32,}/, "OpenAI API key"],
+    [/\bAKIA[0-9A-Z]{16}\b/, "AWS access key"],
+    [/\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{60,}/, "GitHub token"],
+    [/\bxox[abposr]-[A-Za-z0-9-]{10,}/, "Slack token"],
+    [/\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b/, "SendGrid API key"],
+    [/\bre_[A-Za-z0-9]{8,}_[A-Za-z0-9]{16,}/, "Resend API key"],
+    [/\bsb_secret_[A-Za-z0-9_-]{16,}/, "Supabase secret key"],
+    [/\brk_live_[0-9a-zA-Z]{12,}/, "Live Stripe restricted key"],
+    [/-{5}BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-{5}/, "Private key"],
+  ];
+  const DB_URL = /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|mssql):\/\/[^\s:@/'"`]+:([^\s@/'"`$]{4,})@([^\s/:'"`]+)/;
+  const WEAK = /^(pass(word)?|passwd|secret|postgres|root|admin|changeme|test|user|mysql|redis|p@ss)\d*$/i;
+  const EXAMPLE_FILE = /(^|\/)(examples?|docs?|samples?)\/|\.example\b|\.sample\b|(^|\/)(locales?|lang(uages?)?|i18n|translations?|messages)\/|translations?\.\w+$|i18n\.\w+$/i;
+  const PASSWORD = /["']?\b(?:pass(?:word)?|passwd|pwd|db_?pass(?:word)?|admin_?pass(?:word)?)["']?\s*[:=]\s*["'`]([^"'`\s]{6,})["'`]/i;
+  for (const x of files) {
+    if (/\.(md|mdx|txt|csv)$/i.test(x.path)) continue;
+    const test = testish(x.path), example = EXAMPLE_FILE.test(x.path);
+    let sec2 = 0;
+    const weak = (rule, line, detail) => { if (rule === "VT-SEC-002") { if (sec2++) return; } out.push(f(rule, x.path, line, detail)); };
+    x.lines.forEach((l, i) => {
+      for (const [re, label] of KEYS) {
+        const m = l.match(re);
+        // A key in a test file is usually made up; still worth a look, but not critical.
+        if (m && !PLACEHOLDER.test(m[0])) { (test ? weak : (r, ln, d) => out.push(f(r, x.path, ln, d)))(test ? "VT-SEC-002" : "VT-SEC-001", i + 1, `${label} in the code (value hidden)`); break; }
+      }
+      if (test || example || isComment(l)) return; // tests, examples and comments use made-up passwords and local databases on purpose
+      if (/\bsk_test_[0-9a-zA-Z]{12,}/.test(l)) weak("VT-SEC-002", i + 1, "Stripe test key in the code (value hidden)");
+      const db = l.match(DB_URL);
+      if (db && !PLACEHOLDER.test(db[0]) && !WEAK.test(db[1]) && !/^\$\{?/.test(db[1])) {
+        // A host without a dot is a container or service name (docker compose, CI): a local database.
+        const local = !db[2].includes(".") || /^(localhost|127\.0\.0\.1|0\.0\.0\.0|host\.docker\.internal)$/i.test(db[2]) || /(^|\/)(\.gitlab-ci\.yml|\.github\/workflows\/|docker-compose)/.test(x.path);
+        weak(local ? "VT-SEC-002" : "VT-SEC-001", i + 1, `Database address with a password${local ? " (local)" : ""} (value hidden)`);
+      }
+      if (!isComment(l)) {
+        const p = l.match(PASSWORD);
+        if (p && !PLACEHOLDER.test(p[1]) && !WEAK.test(p[1]) && !/^(process\.env|import\.meta|env\.|os\.environ|\$\{?|true|false|null|none|undefined|string|current-password|new-password)/i.test(p[1]) && /[0-9!#$%&*+?@^~]/.test(p[1]))
+          weak("VT-SEC-002", i + 1, "Password written in the code (value hidden)");
+      }
+    });
+  }
+
+  // VT-STORE-002: tokens or credentials written to files
+  const CRED_FILE = /["'`]([\w.-]*(?:credential|token|session|cookie|secret)s?[\w.-]*\.(?:json|txt|db|sqlite|dat|yaml|yml))["'`]/i;
+  for (const x of code) {
+    if (!/\b(writeFile|writeFileSync|createWriteStream|fs\.promises\.writeFile|open\([^)]*["'`]w)/.test(x.text)) continue;
+    const i = x.lines.findIndex((l) => CRED_FILE.test(l) && !isComment(l));
+    if (i > -1) out.push(f("VT-STORE-002", x.path, i + 1, `${x.lines[i].match(CRED_FILE)[1]} is written to disk`));
+  }
+
+  // VT-PII-001: real-looking emails and phone numbers in test, seed and data files
+  const FAKE_DOMAIN = /@([\w-]+\.)*(example(\.\w+)?|test|invalid|localhost|local|internal|email\.com|domain\.com|company\.com|acme\.\w+|foo\.\w+|bar\.\w+|mailinator\.com|users\.noreply\.github\.com|privaterelay\.appleid\.com|[a-z]\.[a-z]{2,3})$/i;
+  // Seed data, fixtures and data files – not unit tests, which use made-up addresses on purpose.
+  const DATA_FILE = /(^|\/)(seeds?|fixtures?|mocks?|data|sample[-_]?data)\/|seed|fixture|mock[-_]?data|\.(sql|csv)$/i;
+  for (const x of files) {
+    if (!DATA_FILE.test(x.path) || /\.(test|spec)\./.test(x.path) || /(^|\/)__tests__\//.test(x.path)) continue;
+    if (/(^|\/)(migrations?)\//.test(x.path) && !/insert\s+into/i.test(x.text)) continue;
+    const emails = new Set(), phones = new Set();
+    let first = 0;
+    x.lines.forEach((l, i) => {
+      if (isComment(l)) return;
+      for (const m of l.matchAll(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g)) {
+        if (/[:/]$/.test(l.slice(Math.max(0, m.index - 1), m.index)) || /:\/\/[^\s]*$/.test(l.slice(Math.max(0, m.index - 200), m.index))) continue; // part of a URL (user:password@host)
+        if (!FAKE_DOMAIN.test(m[0]) && !/^(no-?reply|test|user|admin|demo|info|support|hello)\d*@/i.test(m[0])) { emails.add(m[0].toLowerCase()); first ||= i + 1; }
+      }
+      for (const m of l.matchAll(/\+45\s?\d{2}\s?\d{2}\s?\d{2}\s?\d{2}\b/g)) if (!/(\d)\1{5,}|12\s?34\s?56\s?78/.test(m[0])) { phones.add(m[0].replace(/\s/g, "")); first ||= i + 1; }
+    });
+    if (emails.size >= 3 || phones.size >= 2) out.push(f("VT-PII-001", x.path, first, [emails.size && `${emails.size} email addresses`, phones.size && `${phones.size} phone numbers`].filter(Boolean).join(" and ") + " (values hidden)"));
+  }
+
+  // VT-CHILD-001: sources known to hold data about children, and where that data goes
+  const kids = vendors.filter((v) => v.subjects === "children");
+  if (kids.length) {
+    const ai = vendors.filter((v) => v.category === "ai");
+    const others = vendors.filter((v) => v.subjects !== "children" && !["fonts", "tracking"].includes(v.category));
+    const finding = f("VT-CHILD-001", kids[0].evidence[0].file, kids[0].evidence[0].line,
+      `${kids.map((v) => v.name).join(", ")}${others.length ? ` → ${others.map((v) => v.name).join(", ")}` : ""}`);
+    if (ai.some((v) => v.transfer !== "eu")) finding.severity = "risk";
+    out.push(finding);
+  }
+
+  // VT-DEV-001: devices on the local network
+  for (const v of vendors.filter((v) => v.category === "device")) out.push(f("VT-DEV-001", v.evidence[0].file, v.evidence[0].line, v.name));
 
   // VT-RLS-003 / VT-BUCKET-001
   for (const t of tables.filter((t) => t.personal && t.openRead)) out.push(f("VT-RLS-003", t.file, t.line, `Table ${t.name}: select policy using (true)`));
@@ -153,7 +251,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   for (const [host, h] of byHost) out.push(f("VT-URL-001", h.file, h.line, `${[...h.fields].join(", ")} sent to ${host}${h.n > 1 ? ` (${h.n} places)` : ""}`));
 
   // VT-AI-001: AI providers
-  for (const v of vendors.filter((v) => v.category === "ai")) out.push(f("VT-AI-001", v.evidence[0].file, v.evidence[0].line, `${v.name} – ${v.country}`));
+  for (const v of vendors.filter((v) => v.category === "ai")) out.push(f("VT-AI-001", best(v).file, best(v).line, `${v.name} – ${v.country}`));
 
   // VT-FONT-001: third-party requests in pages
   for (const v of vendors.filter((v) => v.category === "fonts" || v.category === "tracking")) {
@@ -163,7 +261,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
 
   // VT-VEN-001 / VT-VEN-002
   for (const v of vendors.filter((v) => !["fonts", "tracking"].includes(v.category))) {
-    if (v.transfer === "check") out.push(f("VT-VEN-001", v.evidence[0].file, v.evidence[0].line, `${v.name} – ${v.country}`));
+    if (v.transfer === "check") out.push(f("VT-VEN-001", best(v).file, best(v).line, `${v.name} – ${v.country}`));
     if (existingVendorIds && !existingVendorIds.has(v.id)) out.push(f("VT-VEN-002", v.evidence[0].file, v.evidence[0].line, v.name));
   }
 
