@@ -1,4 +1,5 @@
 import { classifyField, isPersonObject } from "./pii.js";
+import { parseModels } from "./models.js";
 
 // Reads SQL migrations: tables, columns, Row Level Security and retention jobs.
 
@@ -48,6 +49,8 @@ export function parseSql(files) {
       if (!tables.has(name)) tables.set(name, { name, schema: "public", columns, file: f.path, line: f.text.slice(0, m.index).split("\n").length, orm: "drizzle" });
     }
   }
+  // Django, SQLAlchemy, Rails, JPA, Entity Framework and GORM models (see models.js).
+  for (const t of parseModels(files)) if (!tables.has(t.name)) tables.set(t.name, t);
   const out = [];
   for (const tb of tables.values()) {
     let fields = tb.columns.map((c) => ({ column: c, pii: classifyField(c) })).filter((x) => x.pii);

@@ -19,9 +19,10 @@ npx veritrail-cli rules                # all rules
 
 ## What it finds
 
-- **Database** – SQL migrations: tables with personal data, whether Row Level Security is on, policies that let everyone read (`using (true)`), and deletion jobs.
+- **Languages** – JavaScript/TypeScript, Python, Go, Ruby, PHP, Java/Kotlin and C#/.NET.
+- **Database** – SQL migrations: tables with personal data, whether Row Level Security is on, policies that let everyone read (`using (true)`), and deletion jobs. Data models are also read from Prisma, Drizzle, Django, SQLAlchemy/SQLModel, Rails, JPA (`@Entity`), Entity Framework (`DbSet`) and GORM.
 - **Personal data** – fields recognised by name in English, Danish, German and French: email, phone, name, address, national ID numbers, health, IP, location, financial data.
-- **Vendors** – about 60 services (Supabase, Stripe, Vercel, OpenAI, Anthropic, Resend, Google Sheets, Google Calendar, Airtable, Sentry and more) found in `package.json`, imports, URLs, environment variable names and config files, with country and transfer basis.
+- **Vendors** – about 60 services (Supabase, Stripe, Vercel, OpenAI, Anthropic, Resend, Google Sheets, Google Calendar, Airtable, Sentry and more) found in manifests (`package.json`, `requirements.txt`/`pyproject.toml`, `go.mod`, `Gemfile`, `composer.json`, `pom.xml`/`build.gradle`, `.csproj`), imports, URLs, environment variable names and config files, with country and transfer basis.
 - **Risky patterns** – personal data in logs, in `localStorage`, or in URLs to third parties; secrets exposed to the browser or committed (API keys, private keys, database passwords – values are never shown); hard-coded passwords; tokens saved to files; real-looking emails and phone numbers in seed data; data about children; national ID numbers in test data; non-EU cloud regions; public storage buckets; data sent to AI providers; missing account deletion and retention rules.
 - **AI tool fingerprints** – Lovable, Bolt, Cursor, Claude Code and Copilot, written to `built_with`.
 
@@ -42,6 +43,7 @@ Lines marked `# detected` are rewritten on every scan. Lines marked `# human` �
 ## Limits
 
 - Recognition is based on names and patterns, not full data flow analysis: a field called `x` that holds an email is not found.
+- Browser storage and forms are checked in JavaScript/TypeScript only. Personal data in logs, tokens written to files and hard-coded passwords are checked in every supported language.
 - The cloud region of some services (e.g. Supabase) is chosen in their dashboard and cannot be seen in the code.
 - Transfer bases in the vendor catalogue are marked `dpf` only where they are well known; everything else says `check`.
 - Veritrail documents what your code does. It is not legal advice.

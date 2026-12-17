@@ -1,7 +1,7 @@
 // Recognises personal data from field and variable names (English, Danish, German, French).
 
 const RULES = [
-  ["national_id", /^(cpr|cpr_?nr|cpr_?nummer|ssn|social_security|personnummer|personal_?id|national_?id|steuer_?id|nir)$/i, true],
+  ["national_id", /^(cpr|cpr_?nr|cpr_?nummer|ssn|social_security(_number)?|personnummer|person_?nr|personal_?id|national_?id|steuer_?id|steuer_?identifikationsnummer|nir|numero_?secu|insee|bsn|burgerservicenummer|pesel|dni|nie|codice_?fiscale|nif|numero_?contribuinte|nino|ni_?number|national_?insurance(_number)?|ppsn?)$/i, true],
   ["health", /(health|patient|diagnos|symptom|journal|medical|medic|allerg|treatment|behandling|helbred|gesundheit|sante)/i, true],
   ["email", /(^|_)(e_?mail|mail|email_address|contact_email|invoice_email)$/i],
   ["phone", /(phone|mobile|tlf|telefon|telephone|handy|portable)/i],

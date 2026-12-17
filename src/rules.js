@@ -13,9 +13,9 @@ export const RULES = {
   "VT-STORE-001": { severity: "warn", title: "Personal data stored in the browser", why: "localStorage and sessionStorage are readable by any script on the page and stay on shared computers. Health or ID data there is a serious exposure.", fix: "Keep personal data on the server and store only an identifier or session token in the browser." },
   "VT-URL-001": { severity: "warn", title: "Personal data sent in a URL to a third party", why: "Names or emails in a URL are sent to another company and end up in their logs and in browser history.", fix: "Use a random id or a hash instead of the person's data, or generate the image/resource yourself." },
   "VT-LOG-001": { severity: "risk", title: "Personal data written to logs", why: "Logs end up at your hosting or monitoring provider, often outside the EU and readable by the whole team, for weeks.", fix: "Log identifiers instead of people, e.g. { id: user.id } instead of the user object, and keep log retention short." },
-  "VT-CPR-001": { severity: "risk", title: "National ID number in code or test data", why: "CPR and similar national ID numbers are specially protected and must not appear in code, fixtures or logs.", fix: "Remove real numbers; use clearly fake ones in tests and never log the field." },
+  "VT-CPR-001": { severity: "risk", title: "National ID number in code or test data", why: "National ID numbers (CPR, personnummer, BSN, PESEL, Steuer-ID, NIR, DNI/NIE, codice fiscale, NIF, NI number, PPSN, SSN) are specially protected and must not appear in code, fixtures or logs.", fix: "Remove real numbers; use clearly fake ones in tests and never log the field." },
   "VT-SEC-001": { severity: "risk", title: "Secret exposed to the browser or committed", why: "Keys in client code or committed env files give anyone full access – including to all personal data.", fix: "Keep secret keys server-side (no NEXT_PUBLIC_/VITE_ prefix), rotate the exposed key and add env files to .gitignore." },
-  "VT-AI-001": { severity: "warn", title: "Data sent to an AI model provider", why: "Prompts often contain personal data. The provider is a recipient (and usually outside the EU) and must be in your records with a transfer basis and a DPA.", fix: "Record the provider in privacy.yaml, use an EU or zero-retention option where possible, and avoid sending identifiers in prompts." },
+  "VT-AI-001": { severity: "warn", title: "Data sent to an AI model provider", why: "Whatever goes into a prompt – names, messages, documents – is sent to the provider. That makes the provider a recipient of personal data: it belongs in your records with a DPA, and when it is outside the EU it needs a transfer basis such as the EU-US Data Privacy Framework.", fix: "Record the provider in privacy.yaml with its DPA and transfer basis, prefer an EU region or a zero-retention option, and leave names and other identifiers out of prompts where you can." },
   "VT-VEN-001": { severity: "warn", title: "Non-EU vendor without a verified transfer basis", why: "Sending personal data to a company outside the EU needs a valid transfer mechanism such as the EU-US Data Privacy Framework or standard contractual clauses.", fix: "Check the vendor on the official DPF list (dataprivacyframework.gov) or sign SCCs, and record the basis in privacy.yaml." },
   "VT-VEN-002": { severity: "warn", title: "Vendor not yet in privacy.yaml", why: "Every recipient of personal data belongs in the record of processing activities.", fix: "Run veritrail scan to update privacy.yaml, then review the vendor entry." },
   "VT-RET-001": { severity: "warn", title: "Personal data with no retention rule", why: "GDPR requires personal data to be deleted when it is no longer needed. Without a deletion job, data is kept forever.", fix: "Schedule deletion, e.g. with pg_cron: select cron.schedule('cleanup', '0 3 * * *', $$delete from <table> where created_at < now() - interval '24 months'$$);" },
@@ -32,10 +32,16 @@ const isComment = (l) => /^\s*(\/\/|\*|\/\*|#|<!--|--)/.test(l);
 const SECRET_KEY = /(SECRET|PRIVATE|SERVICE_ROLE|PASSWORD|PASSWD|TOKEN|API_KEY|_KEY)\b/;
 const PUBLIC_KEY = /^(NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)|PUBLISHABLE|ANON_KEY|_URL$|PROJECT_ID/;
 const f = (rule, file, line, detail) => ({ rule, severity: RULES[rule].severity, title: RULES[rule].title, file, line, detail });
-const CODE = /\.(m?[jt]sx?|cjs|vue|svelte|astro|py|rb|php|go)$/;
+const CODE = /\.(m?[jt]sx?|cjs|vue|svelte|astro|py|rb|php|go|java|kt|scala|cs)$/;
+/** "firstName" → "first_name", "EmailAddress" → "email_address", so field names read the same in every language. */
+const snakeCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
 
 /** The clearest evidence for a vendor: code or a package before an env example (which may only be a comment). */
 const best = (v) => v.evidence.find((e) => !/(^|\/)\.env/.test(e.file)) || v.evidence[0];
+/** Where the vendor is used in code (an import or a call), else where it is declared. */
+const inCode = (v) => v.evidence.find((e) => CODE.test(e.file) && !/(^|\/)\.env/.test(e.file)) || best(v);
+const where = (v) => (/^[A-Z]{2}$|^EU|^US/.test(v.country) ? `${v.name} (${v.country})` : v.name);
+const CHILD_WORDS = /\b(child(ren)?|kids?|pupils?|students?|minors?|b[øo]rn|barn|elev(er)?|kinder|schüler|enfants?|élèves?)\b/i;
 
 export function runRules({ files, tables, vendors, existingVendorIds }) {
   const out = [];
@@ -67,7 +73,8 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   }
 
   // VT-LOG-001: logging calls with personal data
-  const LOG = /\b(console\.(log|info|warn|error|debug)|logger\.(info|warn|error|debug|log)|log\.(info|warn|error|debug)|print|logging\.(info|warning|error|debug))\s*\(/;
+  // Logging calls in JavaScript, Python, Go, Java/Kotlin, C#, Ruby and PHP.
+  const LOG = /\b(console\.(log|info|warn|error|debug)|_?logger\.(info|warn|warning|error|debug|trace|log|fatal)|log\.(info|warn|error|debug|trace|print|printf|println|fatal|fatalf)|print|println|logging\.(info|warning|error|debug)|fmt\.(print|printf|println|fprintf|fprintln)|slog\.(info|warn|error|debug)|System\.(out|err)\.(println|print|printf)|Console\.(WriteLine|Write)|_?logger\.Log(Information|Warning|Error|Debug|Trace|Critical)|Log\.(Information|Warning|Error|Debug|Verbose|Fatal)|Rails\.logger\.(info|warn|error|debug)|error_log|var_dump|print_r|Log::(info|warning|error|debug))\s*\(|^\s*(puts|p|pp)\s+(?=[\w"'])/i;
   for (const x of code) {
     if (isTestFile(x.path)) continue;
     const formContext = /req(uest)?\.body|formData|\.json\(\)|email/i.test(x.text);
@@ -75,31 +82,71 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
       if (isComment(l)) return;
       const m = l.match(LOG);
       if (!m) return;
-      const args = l.slice(l.indexOf(m[0]) + m[0].length).replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "");
-      const ids = args.match(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g) || [];
+      const raw = l.slice(l.indexOf(m[0]) + m[0].length);
+      // Values interpolated into the message: \`${user.email}\`, f"{user.email}", $"{user.Email}", "#{user.email}".
+      const inside = [...raw.matchAll(/[$#]?\{\s*([A-Za-z_][\w.]*)\s*\}/g)].map((x) => x[1]);
+      const args = raw.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "");
+      // Java/Kotlin getters read as fields: patient.getDiagnosis() → patient.diagnosis
+      const getters = [...raw.matchAll(/\b([a-z_]\w*)\.(?:get|is)([A-Z]\w*)\(\)/g)].map((x) => `${x[1]}.${x[2][0].toLowerCase()}${x[2].slice(1)}`);
+      const ids = [...(args.match(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g) || []), ...inside, ...getters];
       for (const id of ids) {
         const parts = id.split(".");
-        const last = parts[parts.length - 1];
+        const last = snakeCase(parts[parts.length - 1]);
         if (/^(id|length|count|status|message|code|name)$/.test(last) && parts.length > 1 && last !== "name") continue;
         // x.name where x is clearly not a person (a tool, file, package, error …) is not personal data.
         if (last === "name" && parts.length > 1 && /^(tool|file|pkg|package|project|repo|repository|vendor|rule|bucket|table|column|field|event|err|error|e|cmd|command|step|job|task|key|model|route|page|component|module|plugin|feature|env|branch|tag|app|service|product|plan|org|organisation|organization|team|workspace|channel|queue|metric|span|fn|func|handler|action|resource|schema|type|cls|klass)$/i.test(parts[parts.length - 2])) continue;
         if (id === "name" && !formContext) continue;
-        const obj = parts.length === 1 && isPersonObject(id);
+        const obj = parts.length === 1 && isPersonObject(snakeCase(id));
         const pii = obj ? null : classifyField(last);
         const body = /^(req|request)\.body$|^formData$|^body$/.test(id);
         if ((pii && pii.category !== "credentials") || obj || body) {
-          out.push(f("VT-LOG-001", x.path, i + 1, `${m[1]}(${id}…)${pii ? ` – ${pii.category}` : obj ? " – whole person object" : " – raw request body"}`));
+          out.push(f("VT-LOG-001", x.path, i + 1, `${m[1] ?? m[0].trim()}(${id}…)${pii ? ` – ${pii.category}` : obj ? " – whole person object" : " – raw request body"}`));
           break;
         }
       }
     });
   }
 
-  // VT-CPR-001: Danish CPR numbers (DDMMYY-XXXX) and CPR fields in test data
-  const CPR = /\b(0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])\d{2}-\d{4}\b/;
+  // VT-CPR-001: national ID numbers for the countries behind our document languages
+  // (DK, SE, NL, PL, DE, FR, ES, IT, PT, UK/IE, plus US SSN). Checksums are verified where the
+  // format has one; bare digit formats also need their own keyword on the line ("bsn", "pesel", "ssn" …). Values are never shown.
+  const ID_KEY = /(cpr|personnummer|person_?nr|bsn|burgerservice|pesel|steuer[-_ ]?id|steueridentifikation|tax[-_ ]?id|\bidnr|\bnif\b|contribuinte|\bnie\b|\bdni\b|\bnir\b|num[eé]ro[-_ ]?(de[-_ ]?)?s[eé]cu|insee|codice[-_ ]?fiscale|\bnino\b|national[-_ ]?insurance|\bppsn?\b|\bssn\b|social[-_ ]?security|national[-_ ]?id|personal[-_ ]?id)/i;
+  // Obvious test values: 1234567…, a digit repeated five times, 00000.
+  const PLACEHOLDER_ID = /1234567|(\d)\1{4}|0{5}/;
+  const FAKE_LINE = /fake|dummy|example|sample|placeholder|mock|lorem|xxx/i;
+  const digits = (v) => v.replace(/\D/g, "").split("").map(Number);
+  const luhn = (ds) => ds.reduceRight((sum, d, i) => { const k = (ds.length - 1 - i) % 2 ? d * 2 : d; return sum + (k > 9 ? k - 9 : k); }, 0) % 10 === 0;
+  const okDate = (mm, dd) => mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31;
+  const ID_CHECKS = [
+    ["Danish CPR number", null, /(?<![\w-])(0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])\d{2}-\d{4}(?![\w-])/g, () => true],
+    ["Swedish personnummer", null, /(?<![\w-])(?:19|20)?\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])[-+]\d{4}(?![\w-])/g, (v) => luhn(digits(v).slice(-10))],
+    ["Dutch BSN", /\b(bsn|burgerservice)/i, /\b\d{9}\b/g, (v) => { const d = digits(v); return d.slice(0, 8).reduce((s, x, i) => s + x * (9 - i), 0) - d[8] > 0 && (d.slice(0, 8).reduce((s, x, i) => s + x * (9 - i), 0) - d[8]) % 11 === 0; }],
+    ["Polish PESEL", /pesel/i, /\b\d{11}\b/g, (v) => { const d = digits(v), w = [1, 3, 7, 9, 1, 3, 7, 9, 1, 3]; return (10 - (d.slice(0, 10).reduce((s, x, i) => s + x * w[i], 0) % 10)) % 10 === d[10] && okDate((d[2] * 10 + d[3]) % 20, d[4] * 10 + d[5]); }],
+    ["German tax ID (Steuer-ID)", /(steuer[-_ ]?id|steueridentifikation|\bidnr|tax[-_ ]?id)/i, /\b[1-9]\d{10}\b/g, (v) => { const d = digits(v); let p = 10; for (let i = 0; i < 10; i++) { let s = (d[i] + p) % 10; if (s === 0) s = 10; p = (s * 2) % 11; } const c = 11 - p; return (c === 10 ? 0 : c) === d[10]; }],
+    ["French NIR (sécurité sociale)", null, /\b[12] ?\d{2} ?(0[1-9]|1[0-2]|[2-9]\d) ?(\d{2}|2[AB]) ?\d{3} ?\d{3} ?\d{2}\b/g, (v, line) => { const c = v.replace(/ /g, ""); const n = BigInt(c.slice(0, 13).replace("2A", "19").replace("2B", "18")); return 97n - (n % 97n) === BigInt(c.slice(13)) && (/ /.test(v) || ID_KEY.test(line)); }],
+    ["Spanish DNI/NIE", null, /\b([XYZ]\d{7}|\d{8})-?[A-Z]\b/g, (v) => { const c = v.replace("-", ""); const n = Number(c.slice(0, 8).replace(/^X/, "0").replace(/^Y/, "1").replace(/^Z/, "2")); return "TRWAGMYFPDXBNJZSQVHLCKE"[n % 23] === c[8]; }],
+    ["Italian codice fiscale", null, /\b[A-Z]{6}\d{2}[A-EHLMPRST]\d{2}[A-Z]\d{3}[A-Z]\b/g, (v) => {
+      const odd = [1, 0, 5, 7, 9, 13, 15, 17, 19, 21, 2, 4, 18, 20, 11, 3, 6, 8, 12, 14, 16, 10, 22, 25, 24, 23];
+      const val = (ch) => (/\d/.test(ch) ? Number(ch) : ch.charCodeAt(0) - 65);
+      const sum = v.slice(0, 15).split("").reduce((s, ch, i) => s + (i % 2 === 0 ? odd[val(ch)] : val(ch)), 0);
+      return String.fromCharCode(65 + (sum % 26)) === v[15]; }],
+    ["Portuguese NIF", /(\bnif\b|contribuinte)/i, /\b[1235689]\d{8}\b/g, (v) => { const d = digits(v); const r = 11 - (d.slice(0, 8).reduce((s, x, i) => s + x * (9 - i), 0) % 11); return (r >= 10 ? 0 : r) === d[8]; }],
+    ["UK National Insurance number", /(\bnino\b|national[-_ ]?insurance|\bni[-_ ]?(number|no)\b)/i, /\b(?!BG|GB|NK|KN|TN|NT|ZZ|QQ)[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\d{2} ?\d{2} ?\d{2} ?[A-D]\b/g, () => true],
+    ["Irish PPS number", /\bppsn?\b/i, /\b\d{7}[A-W][ABWTXZ]?\b/g, (v) => { const d = digits(v).slice(0, 7); const extra = v.length > 8 ? (v.charCodeAt(8) - 64) % 23 : 0; const r = (d.reduce((s, x, i) => s + x * (8 - i), 0) + extra * 9) % 23; return "WABCDEFGHIJKLMNOPQRSTUV"[r] === v[7]; }],
+    ["US Social Security number", /(\bssn\b|social[-_ ]?security)/i, /\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/g, (v) => !/^(123-45-6789|078-05-1120|219-09-9999)$/.test(v)],
+  ];
   for (const x of files) {
-    if (/\.md$/.test(x.path)) continue;
-    x.lines.forEach((l, i) => { if (CPR.test(l) && !/uuid|sha|hash|version|date|\d{4}-\d{2}-\d{2}/i.test(l)) out.push(f("VT-CPR-001", x.path, i + 1, "Pattern DDMMYY-XXXX (value hidden)")); });
+    if (/\.(md|mdx|txt|svg)$/i.test(x.path) || /(^|\/)(examples?|docs?|samples?|locales?|i18n|translations?)\//i.test(x.path)) continue;
+    x.lines.forEach((l, i) => {
+      if (l.length > 2000 || FAKE_LINE.test(l) || /uuid|sha\d*|hash|checksum|integrity|version|\d{4}-\d{2}-\d{2}/i.test(l)) return;
+      for (const [label, key, re, check] of ID_CHECKS) {
+        if (key && !key.test(l)) continue;
+        re.lastIndex = 0;
+        let m, hit = false;
+        while ((m = re.exec(l))) { if (!PLACEHOLDER_ID.test(m[0].replace(/\D/g, "")) && check(m[0], l)) { hit = true; break; } }
+        if (hit) { out.push(f("VT-CPR-001", x.path, i + 1, `${label} (value hidden)`)); break; }
+      }
+    });
   }
 
   // VT-SEC-001: secrets exposed to the browser or committed
@@ -159,6 +206,17 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
         const local = !db[2].includes(".") || /^(localhost|127\.0\.0\.1|0\.0\.0\.0|host\.docker\.internal)$/i.test(db[2]) || /(^|\/)(\.gitlab-ci\.yml|\.github\/workflows\/|docker-compose)/.test(x.path);
         weak(local ? "VT-SEC-002" : "VT-SEC-001", i + 1, `Database address with a password${local ? " (local)" : ""} (value hidden)`);
       }
+      // .NET connection strings: "Server=db.example.com;User Id=app;Password=…;"
+      const cs = l.match(/\b(?:Server|Host|Data Source|Address)\s*=\s*([^;"']+);[^"']*?\b(?:Password|Pwd)\s*=\s*([^;"'\s]{4,})/i);
+      if (cs && !PLACEHOLDER.test(cs[2]) && !WEAK.test(cs[2]) && !/^\$|^\{/.test(cs[2])) {
+        const local = /^(\(?localdb\)?|localhost|127\.0\.0\.1|\.|0\.0\.0\.0|host\.docker\.internal)([\\,:].*)?$/i.test(cs[1].trim()) || !cs[1].includes(".");
+        weak(local ? "VT-SEC-002" : "VT-SEC-001", i + 1, `Connection string with a password${local ? " (local)" : ""} (value hidden)`);
+      }
+      // Spring and similar config: spring.datasource.password=… / password: … (no quotes needed)
+      if (/(^|\/)(application|bootstrap)[\w-]*\.(properties|ya?ml)$/.test(x.path)) {
+        const sp = l.match(/^\s*[\w.-]*password\s*[:=]\s*([^\s'"$#{]{6,})\s*$/i);
+        if (sp && !PLACEHOLDER.test(sp[1]) && !WEAK.test(sp[1])) weak("VT-SEC-002", i + 1, "Password in the application config (value hidden)");
+      }
       if (!isComment(l)) {
         const p = l.match(PASSWORD);
         if (p && !PLACEHOLDER.test(p[1]) && !WEAK.test(p[1]) && !/^(process\.env|import\.meta|env\.|os\.environ|\$\{?|true|false|null|none|undefined|string|current-password|new-password)/i.test(p[1]) && /[0-9!#$%&*+?@^~]/.test(p[1]))
@@ -170,7 +228,8 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   // VT-STORE-002: tokens or credentials written to files
   const CRED_FILE = /["'`]([\w.-]*(?:credential|token|session|cookie|secret)s?[\w.-]*\.(?:json|txt|db|sqlite|dat|yaml|yml))["'`]/i;
   for (const x of code) {
-    if (!/\b(writeFile|writeFileSync|createWriteStream|fs\.promises\.writeFile|open\([^)]*["'`]w)/.test(x.text)) continue;
+    // File writes in JavaScript, Python, Go, Java/Kotlin, C# and Ruby.
+    if (!/\b(writeFile|writeFileSync|createWriteStream|fs\.promises\.writeFile|open\([^)]*["'`]w|os\.(WriteFile|Create)|ioutil\.WriteFile|Files\.(write|writeString|newBufferedWriter)|FileWriter|FileOutputStream|File\.(WriteAll(Text|Bytes|Lines)|AppendAllText|Create|write)|StreamWriter|File\.open\([^)]*["']w)/.test(x.text)) continue;
     const i = x.lines.findIndex((l) => CRED_FILE.test(l) && !isComment(l));
     if (i > -1) out.push(f("VT-STORE-002", x.path, i + 1, `${x.lines[i].match(CRED_FILE)[1]} is written to disk`));
   }
@@ -200,8 +259,21 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   if (kids.length) {
     const ai = vendors.filter((v) => v.category === "ai");
     const others = vendors.filter((v) => v.subjects !== "children" && !["fonts", "tracking"].includes(v.category));
-    const finding = f("VT-CHILD-001", kids[0].evidence[0].file, kids[0].evidence[0].line,
-      `${kids.map((v) => v.name).join(", ")}${others.length ? ` → ${others.map((v) => v.name).join(", ")}` : ""}`);
+    // Point at the code that handles the children's data – preferably where it meets an AI provider (a prompt or the
+    // AI client) – rather than at a Dockerfile or a package list.
+    const kidNames = new RegExp(kids.flatMap((v) => [v.id, v.name.split(" ")[0]]).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "i");
+    const aiNames = ai.length ? new RegExp(ai.flatMap((v) => [v.id, v.name.split(" ")[0]]).join("|"), "i") : null;
+    let at = null;
+    for (const x of code) {
+      const i = x.lines.findIndex((l) => !isComment(l) && (CHILD_WORDS.test(l) || kidNames.test(l)));
+      if (i < 0) continue;
+      // A prompt file is where the data is put in front of the model; next best is code that calls the AI provider.
+      const score = (/prompt/i.test(x.path) ? 3 : 0) + (aiNames?.test(x.text) ? 2 : 0) + (CHILD_WORDS.test(x.lines[i]) ? 1 : 0) - (/(^|\/)(test|tests|__tests__|spec)\//i.test(x.path) ? 5 : 0);
+      if (!at || score > at.score) at = { file: x.path, line: i + 1, score };
+    }
+    const src = at ?? inCode(kids[0]);
+    const finding = f("VT-CHILD-001", src.file, src.line,
+      `Data about children from ${kids.map((v) => v.name).join(", ")}${others.length ? ` is sent to ${others.map(where).join(", ")}` : ""}`);
     if (ai.some((v) => v.transfer !== "eu")) finding.severity = "risk";
     out.push(finding);
   }
@@ -251,18 +323,26 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   for (const [host, h] of byHost) out.push(f("VT-URL-001", h.file, h.line, `${[...h.fields].join(", ")} sent to ${host}${h.n > 1 ? ` (${h.n} places)` : ""}`));
 
   // VT-AI-001: AI providers
-  for (const v of vendors.filter((v) => v.category === "ai")) out.push(f("VT-AI-001", best(v).file, best(v).line, `${v.name} – ${v.country}`));
+  // One finding per AI provider. A missing transfer basis is said here, not repeated as VT-VEN-001.
+  for (const v of vendors.filter((v) => v.category === "ai")) {
+    const e = inCode(v);
+    const parts = [`Prompts go to ${where(v)}`];
+    if (kids.length) parts.push("may include data about children");
+    if (v.transfer === "check") parts.push("transfer basis not verified");
+    out.push({ ...f("VT-AI-001", e.file, e.line, parts.join(" · ")), vendor: v.id });
+  }
 
   // VT-FONT-001: third-party requests in pages
   for (const v of vendors.filter((v) => v.category === "fonts" || v.category === "tracking")) {
-    const e = v.evidence.find((x) => !x.file.endsWith("package.json")) || v.evidence[0];
+    const e = v.evidence.find((x) => !x.how.startsWith("package ")) || v.evidence[0];
     out.push(f("VT-FONT-001", e.file, e.line, v.name));
   }
 
   // VT-VEN-001 / VT-VEN-002
   for (const v of vendors.filter((v) => !["fonts", "tracking"].includes(v.category))) {
-    if (v.transfer === "check") out.push(f("VT-VEN-001", best(v).file, best(v).line, `${v.name} – ${v.country}`));
-    if (existingVendorIds && !existingVendorIds.has(v.id)) out.push(f("VT-VEN-002", v.evidence[0].file, v.evidence[0].line, v.name));
+    // `vendor` lets the app match a finding to the DPA decision recorded for that vendor.
+    if (v.transfer === "check" && v.category !== "ai") out.push({ ...f("VT-VEN-001", inCode(v).file, inCode(v).line, `${v.name} – ${v.country}`), vendor: v.id });
+    if (existingVendorIds && !existingVendorIds.has(v.id)) out.push({ ...f("VT-VEN-002", v.evidence[0].file, v.evidence[0].line, v.name), vendor: v.id });
   }
 
   // VT-DSR-001: account deletion

@@ -2,8 +2,11 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import path from "node:path";
 
-const SKIP_DIRS = new Set(["node_modules", ".git", ".next", ".next.nosync", "dist", "build", "out", "coverage", ".vercel", ".turbo", ".cache", "vendor", "__pycache__", ".venv", "venv", ".data"]);
-const TEXT_EXT = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".astro", ".html", ".py", ".sql", ".json", ".toml", ".yaml", ".yml", ".env", ".example", ".md", ".prisma", ".rb", ".php", ".go", ".sh", ".csv"]);
+const SKIP_DIRS = new Set(["node_modules", ".git", ".next", ".next.nosync", "dist", "build", "out", "coverage", ".vercel", ".turbo", ".cache", "vendor", "__pycache__", ".venv", "venv", ".data", "target", "obj", ".gradle"]);
+const TEXT_EXT = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".astro", ".html", ".py", ".sql", ".json", ".toml", ".yaml", ".yml", ".env", ".example", ".md", ".prisma", ".rb", ".php", ".go", ".sh", ".csv",
+  ".java", ".kt", ".kts", ".scala", ".cs", ".gradle", ".properties"]);
+/** Dependency manifests of other languages that have no telling extension. */
+const MANIFESTS = /^(requirements([-_.][\w.-]*)?\.(txt|in)|Pipfile|go\.mod|Gemfile|pom\.xml|packages\.config|Directory\.Packages\.props|[\w.-]+\.(cs|fs|vb)proj)$/;
 const MAX_BYTES = 600_000;
 /** A file that starts with this comment is skipped, e.g. a vendored copy of the rules themselves. */
 const IGNORE_MARK = /veritrail-ignore-file/;
@@ -32,7 +35,7 @@ export function filterPaths(files) {
     const base = parts[parts.length - 1];
     if (/^(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb)$/.test(base)) return false;
     const ext = path.extname(base).toLowerCase();
-    return TEXT_EXT.has(ext) || /^\.env/.test(base) || base === "Dockerfile";
+    return TEXT_EXT.has(ext) || /^\.env/.test(base) || base === "Dockerfile" || MANIFESTS.test(base);
   });
 }
 
@@ -65,10 +68,19 @@ function walk(root, rel) {
 /** Minified or bundled JavaScript/CSS (e.g. a vendored editor): not written by people, and very long lines are slow to scan. */
 const isMinified = (p, text) => /\.min\.(m?js|css)$/.test(p) || (/\.(m?js|cjs|css)$/.test(p) && /[^\n]{5000}/.test(text));
 
-/** Turns in-memory text into the scanner's file shape. Large, binary and minified files are skipped. */
+/** Generated data (a bundled JSON, an inlined SVG, a data URL): no person writes a line this long. */
+const MAX_LINE_SKIP = 20_000;
+/** Longer lines are cut to this length, so every rule's regexes run on bounded input and a scan always finishes. */
+const MAX_LINE = 4_000;
+
+/** Turns in-memory text into the scanner's file shape. Large, binary, minified and generated files are skipped. */
 export function toFile(p, text) {
   if (text.length > MAX_BYTES || text.includes("\u0000") || IGNORE_MARK.test(text.slice(0, 300)) || isMinified(p, text)) return null;
-  return { path: p, text, lines: text.split(/\r?\n/) };
+  let lines = text.split(/\r?\n/);
+  if (!lines.some((l) => l.length > MAX_LINE)) return { path: p, text, lines };
+  if (lines.some((l) => l.length > MAX_LINE_SKIP)) return null;
+  lines = lines.map((l) => (l.length > MAX_LINE ? l.slice(0, MAX_LINE) : l));
+  return { path: p, text: lines.join("\n"), lines };
 }
 
 /** Reads all files once. Returns [{ path, text, lines }]. Large and binary files are skipped. */
@@ -78,13 +90,14 @@ export function readFiles(root, files) {
     try {
       const st = statSync(path.join(root, f));
       if (st.size > MAX_BYTES) continue;
-      const text = readFileSync(path.join(root, f), "utf8");
-      if (text.includes("\u0000") || IGNORE_MARK.test(text.slice(0, 300)) || isMinified(f, text)) continue;
-      out.push({ path: f, text, lines: text.split(/\r?\n/) });
+      const file = toFile(f, readFileSync(path.join(root, f), "utf8"));
+      if (file) out.push(file);
     } catch { /* unreadable: skip */ }
   }
   return out;
 }
 
 export const isClientFile = (p) => /(^|\/)(app|pages|components|src\/app|src\/components|src\/pages|public)\//.test(p) && !/(^|\/)(api|server|actions?)(\/|\.)/.test(p) && !/route\.(t|j)s$/.test(p);
-export const isTestFile = (p) => /(^|\/)(__tests__|tests?|fixtures?|seed|eksempler|examples?)\//i.test(p) || /\.(test|spec)\./.test(p) || /seed/i.test(p);
+// Test files in every supported language: tests/, spec/, x.test.ts, x_test.go, test_x.py, XTest.java, XTests.cs, x_spec.rb.
+export const isTestFile = (p) => /(^|\/)(__tests__|tests?|fixtures?|seed|eksempler|examples?)\//i.test(p) || /\.(test|spec)\./.test(p) || /seed/i.test(p)
+  || /(_test\.(go|py)|(^|\/)test_\w+\.py|_spec\.rb|Tests?\.(java|kt|cs))$/.test(p) || /(^|\/)spec\/.+\.rb$/.test(p);

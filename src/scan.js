@@ -3,7 +3,7 @@ import { detectVendors } from "./vendors.js";
 import { runRules } from "./rules.js";
 import { buildYaml, parseHuman } from "./privacy-yaml.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 const ORDER = { risk: 0, warn: 1, info: 2 };
 
 /**

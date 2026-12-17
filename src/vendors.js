@@ -4,6 +4,8 @@
 //           "local" = a device on the user's own network (no transfer, but someone else may see or hear the data).
 // subjects: "children" when the source is known to hold data about children (stricter rules, Art. 8 and recital 38).
 
+import { codeEco, codeImports, ecoMatches, manifestDeps, manifestEco } from "./deps.js";
+
 export const VENDORS = [
   // Databases, backends and hosting
   { id: "supabase", name: "Supabase", country: "US (EU region selectable)", transfer: "check", category: "database", packages: ["@supabase/supabase-js", "@supabase/ssr", "@supabase/auth-helpers-nextjs", "supabase"], env: ["SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL", "VITE_SUPABASE_URL"] },
@@ -76,7 +78,43 @@ export const VENDORS = [
   { id: "dicebear", name: "DiceBear API", country: "DE", transfer: "eu", category: "avatars", urls: ["api.dicebear.com"] },
 ];
 
-/** Detects vendors from package manifests, imports, URLs, env names and config files. */
+// The same vendors in other languages: package names in their manifests and the modules code imports.
+// See ecoMatches in deps.js for the entry formats. Only official or widely used SDKs are listed.
+const ECO = {
+  supabase: { py: ["supabase"], go: ["github.com/supabase-community/supabase-go"], dotnet: ["Supabase"], java: [] },
+  firebase: { py: ["firebase-admin"], go: ["firebase.google.com/go"], php: ["kreait/firebase-php"], java: ["com.google.firebase:*", "com.google.firebase"], dotnet: ["FirebaseAdmin"] },
+  aws: { py: ["boto3", "botocore", "aioboto3"], go: ["github.com/aws/aws-sdk-go", "github.com/aws/aws-sdk-go-v2"], rb: ["aws-sdk*"], php: ["aws/aws-sdk-php"], java: ["software.amazon.awssdk:*", "com.amazonaws:*", "software.amazon.awssdk", "com.amazonaws"], dotnet: ["AWSSDK.*", "Amazon"] },
+  mongodb: { py: ["pymongo", "motor", "mongoengine"], go: ["go.mongodb.org/mongo-driver"], rb: ["mongo", "mongoid"], php: ["mongodb/mongodb"], java: ["org.mongodb:*", "com.mongodb"], dotnet: ["MongoDB.Driver", "MongoDB"] },
+  stripe: { py: ["stripe"], go: ["github.com/stripe/stripe-go"], rb: ["stripe"], php: ["stripe/stripe-php"], java: ["com.stripe:stripe-java", "com.stripe"], dotnet: ["Stripe.net", "Stripe"] },
+  mollie: { py: ["mollie-api-python", "import:mollie"], php: ["mollie/mollie-api-php", "mollie/laravel-mollie"] },
+  paypal: { py: ["paypalrestsdk", "paypal-checkout-serversdk", "import:paypalcheckoutsdk"], php: ["paypal/rest-api-sdk-php", "paypal/paypal-checkout-sdk"], java: ["com.paypal.sdk:*", "com.paypal"], dotnet: ["PayPalCheckoutSdk"] },
+  resend: { py: ["resend"], go: ["github.com/resend/resend-go"], rb: ["resend"], php: ["resend/resend-php", "resend/resend-laravel"], java: ["com.resend:*", "com.resend"], dotnet: ["Resend"] },
+  sendgrid: { py: ["sendgrid"], go: ["github.com/sendgrid/sendgrid-go"], rb: ["sendgrid-ruby"], php: ["sendgrid/sendgrid"], java: ["com.sendgrid:*", "com.sendgrid"], dotnet: ["SendGrid"] },
+  postmark: { py: ["postmarker"], rb: ["postmark", "postmark-rails"], php: ["wildbit/postmark-php"], dotnet: ["Postmark"] },
+  mailgun: { rb: ["mailgun-ruby"], php: ["mailgun/mailgun-php"], go: ["github.com/mailgun/mailgun-go"] },
+  brevo: { py: ["brevo-python", "sib-api-v3-sdk"], php: ["getbrevo/brevo-php", "sendinblue/api-v3-sdk"] },
+  mailchimp: { py: ["mailchimp-marketing", "mailchimp3"], php: ["mailchimp/marketing"] },
+  twilio: { py: ["twilio"], go: ["github.com/twilio/twilio-go"], rb: ["twilio-ruby"], php: ["twilio/sdk"], java: ["com.twilio.sdk:*", "com.twilio"], dotnet: ["Twilio"] },
+  openai: { py: ["openai"], go: ["github.com/openai/openai-go", "github.com/sashabaranov/go-openai"], rb: ["ruby-openai", "openai"], php: ["openai-php/client", "openai-php/laravel"], java: ["com.openai:*", "com.openai"], dotnet: ["OpenAI"] },
+  anthropic: { py: ["anthropic"], go: ["github.com/anthropics/anthropic-sdk-go"], rb: ["anthropic"], java: ["com.anthropic:*", "com.anthropic"], dotnet: ["Anthropic"] },
+  "google-ai": { py: ["google-generativeai", "google-genai", "import:google.generativeai", "import:google.genai"], go: ["github.com/google/generative-ai-go", "google.golang.org/genai"], java: ["com.google.genai:*", "com.google.genai"] },
+  mistral: { py: ["mistralai"] },
+  "google-apis": { py: ["google-api-python-client", "import:googleapiclient"], go: ["google.golang.org/api"], php: ["google/apiclient"], java: ["com.google.api-client:*", "com.google.apis:*"] },
+  airtable: { py: ["pyairtable"] },
+  notion: { py: ["notion-client"] },
+  auth0: { py: ["auth0-python", "import:auth0"], go: ["github.com/auth0/go-auth0"], rb: ["omniauth-auth0", "auth0"], php: ["auth0/auth0-php", "auth0/login"], java: ["com.auth0:*", "com.auth0"], dotnet: ["Auth0.*", "Auth0"] },
+  clerk: { py: ["clerk-backend-api", "import:clerk_backend_api"], go: ["github.com/clerk/clerk-sdk-go"] },
+  sentry: { py: ["sentry-sdk"], go: ["github.com/getsentry/sentry-go"], rb: ["sentry-ruby", "sentry-rails"], php: ["sentry/sentry", "sentry/sentry-laravel", "sentry/sentry-symfony"], java: ["io.sentry:*", "io.sentry"], dotnet: ["Sentry*", "Sentry"] },
+  posthog: { py: ["posthog"], go: ["github.com/posthog/posthog-go"], rb: ["posthog-ruby"], php: ["posthog/posthog-php"], java: ["com.posthog:*", "com.posthog.java:*", "com.posthog"], dotnet: ["PostHog*", "PostHog"] },
+  mixpanel: { py: ["mixpanel"], go: ["github.com/mixpanel/mixpanel-go"], rb: ["mixpanel-ruby"], php: ["mixpanel/mixpanel-php"], java: ["com.mixpanel:*", "com.mixpanel"] },
+  segment: { py: ["segment-analytics-python", "analytics-python", "import:segment.analytics"], go: ["github.com/segmentio/analytics-go"], rb: ["analytics-ruby"], php: ["segmentio/analytics-php"], java: ["com.segment.analytics.java:*", "com.segment.analytics"] },
+  hubspot: { py: ["hubspot-api-client", "import:hubspot"], php: ["hubspot/api-client"] },
+  cloudinary: { py: ["cloudinary"], rb: ["cloudinary"], php: ["cloudinary/cloudinary_php"], java: ["com.cloudinary:*", "com.cloudinary"], dotnet: ["CloudinaryDotNet"] },
+  elevenlabs: { py: ["elevenlabs"] },
+};
+for (const v of VENDORS) if (ECO[v.id]) v.eco = ECO[v.id];
+
+/** Detects vendors from package manifests and imports (JavaScript and the languages in deps.js), URLs, env names and config files. */
 export function detectVendors(files) {
   const found = new Map();
   const hit = (v, file, line, how) => {
@@ -93,7 +131,15 @@ export function detectVendors(files) {
         if ((v.packages || []).includes(dep) || (v.prefixes || []).some((p) => dep.startsWith(p))) hit(v, f.path, lineOf(f, `"${dep}"`), `package ${dep}`);
       continue;
     }
+    // Manifests of other languages: requirements.txt, pyproject.toml, go.mod, Gemfile, composer.json, pom.xml …
+    const meco = manifestEco(base);
+    if (meco) {
+      for (const [dep, line] of manifestDeps(meco, f)) for (const v of VENDORS) if (ecoMatches(v.eco?.[meco], meco, dep, "dep")) hit(v, f.path, line, `package ${dep}`);
+      continue;
+    }
     if (/\.(md|mdx|txt)$/i.test(f.path)) continue; // documentation is not code
+    const ceco = codeEco(f.path);
+    if (ceco) for (const [mod, line] of codeImports(ceco, f)) for (const v of VENDORS) if (ecoMatches(v.eco?.[ceco], ceco, mod, "import")) hit(v, f.path, line, `import ${mod}`);
     // Imports in code, incl. Deno/edge functions: from "x", require("x"), "npm:x", "esm.sh/x"
     if (/\.(m?[jt]sx?|cjs|vue|svelte|astro)$/.test(f.path)) {
       f.lines.forEach((l, i) => {
