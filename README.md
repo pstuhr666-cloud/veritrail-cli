@@ -13,6 +13,7 @@ npx veritrail-cli scan ./my-app        # scan another folder
 npx veritrail-cli scan --json          # findings as JSON
 npx veritrail-cli scan --no-write      # do not write privacy.yaml
 npx veritrail-cli scan --fail-on warn  # fail the build on warnings too (default: risk; or never)
+npx veritrail-cli scan --show-ignored  # list findings ignored with veritrail-ignore or in privacy.yaml
 npx veritrail-cli explain VT-RLS-001   # why a rule matters and how to fix it
 npx veritrail-cli rules                # all rules
 ```
@@ -30,6 +31,27 @@ npx veritrail-cli rules                # all rules
 - **AI tool fingerprints** – Lovable, Bolt, Cursor, Claude Code and Copilot, written to `built_with`.
 
 Files ignored by git (`.env.local`, build output) are never read. `node_modules`, lock files and large files are skipped.
+
+## Ignoring a finding (with a reason)
+
+When you have decided about a finding, record it next to the code. Every decision needs a reason, so it documents the choice instead of hiding a problem:
+
+```
+// veritrail-ignore VT-STORE-002: tokens live on an encrypted, private volume
+# veritrail-ignore VT-LOG-001, VT-URL-001: debug build only
+// veritrail-ignore-file VT-PII-001: generated fixtures with fake data
+```
+
+or in `privacy.yaml`:
+
+```yaml
+ignore:   # human
+  - rule: VT-DSR-001
+    path: "*"
+    reason: accounts are deleted by support within 30 days
+```
+
+Ignored findings are not counted and do not fail `--fail-on`. They are listed with `--show-ignored`. A comment without a reason ignores nothing.
 
 ## privacy.yaml
 

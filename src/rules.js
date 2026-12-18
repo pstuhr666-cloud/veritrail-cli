@@ -216,7 +216,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
       const h = hits[0];
       const kinds = [...new Set(hits.map((x) => x.what))].join(", ");
       const detail = hits.length === 1 ? `${h.call}(${h.id}…) – ${h.what}` : `${hits.length} places (lines ${hits.slice(0, 6).map((x) => x.line).join(", ")}${hits.length > 6 ? " …" : ""}) – ${kinds}`;
-      out.push(f("VT-LOG-001", x.path, h.line, detail));
+      out.push({ ...f("VT-LOG-001", x.path, h.line, detail), lines: hits.map((x) => x.line) });
     }
   }
 
@@ -344,7 +344,15 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
     // File writes in JavaScript, Python, Go, Java/Kotlin, C# and Ruby.
     if (!/\b(writeFile|writeFileSync|createWriteStream|fs\.promises\.writeFile|open\([^)]*["'`]w|os\.(WriteFile|Create)|ioutil\.WriteFile|Files\.(write|writeString|newBufferedWriter)|FileWriter|FileOutputStream|File\.(WriteAll(Text|Bytes|Lines)|AppendAllText|Create|write)|StreamWriter|File\.open\([^)]*["']w)/.test(x.text)) continue;
     const i = x.lines.findIndex((l) => CRED_FILE.test(l) && !isComment(l));
-    if (i > -1) out.push(f("VT-STORE-002", x.path, i + 1, `${x.lines[i].match(CRED_FILE)[1]} is written to disk`));
+    if (i > -1) {
+      // Context: a token file that is committed to the repository is critical; one kept out by .gitignore is not.
+      const name = x.lines[i].match(CRED_FILE)[1];
+      const committed = files.some((y) => y.path === name || y.path.endsWith("/" + name));
+      const ignored = files.filter((y) => /(^|\/)\.gitignore$/.test(y.path)).some((y) => y.lines.some((l) => { const p = l.trim().replace(/^\//, ""); return p && !p.startsWith("#") && (p === name || p === "*" + name.slice(name.lastIndexOf(".")) || name.endsWith(p)); }));
+      const finding = f("VT-STORE-002", x.path, i + 1, `${name} is written to disk${committed ? " – and a copy is committed to the repository" : ignored ? " (listed in .gitignore)" : " – not listed in .gitignore"}`);
+      if (committed) finding.severity = "risk";
+      out.push(finding);
+    }
   }
 
   // VT-PII-001: real-looking emails and phone numbers in test, seed and data files

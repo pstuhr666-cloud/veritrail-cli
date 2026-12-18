@@ -35,7 +35,7 @@ export function filterPaths(files) {
     const base = parts[parts.length - 1];
     if (/^(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb)$/.test(base)) return false;
     const ext = path.extname(base).toLowerCase();
-    return TEXT_EXT.has(ext) || /^\.env/.test(base) || base === "Dockerfile" || MANIFESTS.test(base);
+    return TEXT_EXT.has(ext) || /^\.env/.test(base) || base === "Dockerfile" || base === ".gitignore" || MANIFESTS.test(base);
   });
 }
 

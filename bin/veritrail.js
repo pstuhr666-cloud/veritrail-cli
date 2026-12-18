@@ -21,14 +21,14 @@ if (cmd === "explain") {
   process.exit(0);
 }
 if (cmd === "rules") { for (const [id, r] of Object.entries(RULES)) console.log(`${id.padEnd(13)} ${r.severity.padEnd(5)} ${r.title}`); process.exit(0); }
-if (cmd !== "scan") { console.log("Usage: npx veritrail-cli scan [dir] [--json] [--no-write] [--fail-on risk|warn|never]\n       npx veritrail-cli explain <rule>\n       npx veritrail-cli rules"); process.exit(2); }
+if (cmd !== "scan") { console.log("Usage: npx veritrail-cli scan [dir] [--json] [--no-write] [--fail-on risk|warn|never] [--show-ignored]\n       npx veritrail-cli explain <rule>\n       npx veritrail-cli rules"); process.exit(2); }
 
 const root = path.resolve(args.find((a) => !a.startsWith("-") && a !== opt("--fail-on", "") && a !== opt("--out", "")) || ".");
 const started = Date.now();
 const files = readFiles(root, listFiles(root));
 const yamlFile = opt("--out") ? path.resolve(opt("--out")) : path.join(root, "privacy.yaml");
-const { human, vendorIds } = readHuman(path.join(root, "privacy.yaml"));
-const r = scanFiles(files, { name: path.basename(root), human, vendorIds });
+const { human, vendorIds, ignores } = readHuman(path.join(root, "privacy.yaml"));
+const r = scanFiles(files, { name: path.basename(root), human, vendorIds, ignores });
 if (!flag("--no-write")) writeFileSync(yamlFile, r.yaml);
 
 if (flag("--json")) {
@@ -41,6 +41,12 @@ if (flag("--json")) {
     console.log(`${c(col, label.padEnd(6))}  ${c("1", x.rule.padEnd(12))} ${x.title}`);
     console.log(`        ${c("2", x.file ? `${x.file}${x.line ? ":" + x.line : ""}` : "")}${x.file ? "  " : ""}${x.detail}`);
   }
+  // Decisions recorded with veritrail-ignore or in privacy.yaml: shown so they stay visible, never counted.
+  if (r.suppressed.length) {
+    console.log(`\n${c("1", "Ignored")}  ${r.suppressed.length} finding${r.suppressed.length === 1 ? "" : "s"} you decided about${flag("--show-ignored") ? ":" : ` (--show-ignored to list)`}`);
+    if (flag("--show-ignored")) for (const x of r.suppressed) console.log(`        ${c("2", `${x.rule} ${x.file ? `${x.file}:${x.line}` : ""}`)}  ${x.suppressed.reason} ${c("2", `(${x.suppressed.at})`)}`);
+  }
+  for (const p of r.ignoreProblems) console.log(`${c("33", "!")} veritrail-ignore without a reason at ${p.file}${p.line ? ":" + p.line : ""} (${p.rules.join(", ")}) – add one after a colon; nothing was ignored.`);
   if (r.builtWith.length) console.log(`\n${c("1", "Built with")}  ${r.builtWith.join(", ")}`);
   console.log(`${r.builtWith.length ? "" : "\n"}${c("1", "Data map")}  ${r.activities} processing activities · ${r.vendors.length} vendors (${r.vendors.map((v) => v.name).join(", ") || "none"})`);
   console.log(`${c("1", "Findings")}  ${c("31", r.counts.risk + " risk")} · ${c("33", r.counts.warn + " warn")} · ${c("36", r.counts.info + " info")}`);

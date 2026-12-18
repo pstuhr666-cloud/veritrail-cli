@@ -1,3 +1,4 @@
+import { parseIgnores } from "./suppress.js";
 import { existsSync, readFileSync } from "node:fs";
 import { SPECIAL, isPersonObject } from "./pii.js";
 const isPersonName = (n) => isPersonObject(n) || /(booking|appointment|reservation|patient|customer|client|lead|order|applicant|member|user|profile)s?$/i.test(n);
@@ -11,6 +12,7 @@ const list = (a) => `[${a.map(q).join(", ")}]`;
 /** Reads human-filled values from privacy.yaml text, keyed by section and id ("processing:bookings.purpose"). */
 export function parseHuman(text) {
   const human = new Map(), vendorIds = new Set();
+  const ignores = parseIgnores(text);
   let section = "", id = "top";
   for (const raw of String(text).split(/\r?\n/)) {
     const top = raw.match(/^(\w+):/);
@@ -20,16 +22,16 @@ export function parseHuman(text) {
     const kv = raw.match(/^\s+(\w+):\s*(.*?)\s*#\s*human\s*$/);
     if (kv && !/^"?TODO/.test(kv[2])) human.set(`${id}.${kv[1]}`, kv[2]);
   }
-  return { human, vendorIds };
+  return { human, vendorIds, ignores };
 }
 
 /** Reads human-filled values from an existing privacy.yaml file on disk. */
 export function readHuman(file) {
-  if (!existsSync(file)) return { human: new Map(), vendorIds: null };
+  if (!existsSync(file)) return { human: new Map(), vendorIds: null, ignores: [] };
   return parseHuman(readFileSync(file, "utf8"));
 }
 
-export function buildYaml({ system, builtWith = [], tables, vendors, uploads = [], accounts, findings, version, human }) {
+export function buildYaml({ system, builtWith = [], tables, vendors, uploads = [], accounts, findings, version, human, ignores = [] }) {
   const h = (key, fallback) => human.get(key) ?? fallback;
   const store = vendors.some((v) => v.id === "supabase") ? "supabase" : vendors.some((v) => v.id === "firebase") ? "firebase" : "database";
   const counts = ["risk", "warn", "info"].map((s) => `${s}: ${findings.filter((x) => x.severity === s).length}`).join(", ");
@@ -77,6 +79,20 @@ export function buildYaml({ system, builtWith = [], tables, vendors, uploads = [
     L.push(`    transfer: ${v.transfer === "check" ? '"check: verify DPF certification or sign SCCs"' : v.transfer}   # detected`);
     L.push(`    dpa: ${h(`vendors:${v.id}.dpa`, '"TODO: yes/no – data processing agreement in place?"')}   # human`);
     L.push(`    evidence: ${q(`${v.evidence[0].file}:${v.evidence[0].line}`)}   # detected`);
+  }
+  // Findings the team decided about. Written by people and kept on every scan; each needs a reason.
+  if (ignores.length) {
+    L.push(`ignore:   # human – findings you decided about, each with a reason`);
+    for (const g of ignores) {
+      L.push(`  - rule: ${g.rule}`);
+      if (g.path && g.path !== "*") L.push(`    path: ${q(g.path)}`);
+      L.push(`    reason: ${q(g.reason || "TODO: why this is acceptable")}`);
+    }
+  } else {
+    L.push(`# ignore:   # human – to accept a finding, add it here with a reason (or comment "veritrail-ignore VT-XXX-000: reason" in the code)`);
+    L.push(`#   - rule: VT-XXX-000`);
+    L.push(`#     path: "src/file.ts"`);
+    L.push(`#     reason: "why this is acceptable"`);
   }
   L.push(`scan:`);
   L.push(`  date: ${new Date().toISOString()}   # detected`);
