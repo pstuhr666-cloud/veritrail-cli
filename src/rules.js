@@ -9,7 +9,7 @@ export const RULES = {
   "VT-RLS-001": { severity: "risk", title: "Table with personal data and no Row Level Security", why: "With Supabase and similar backends the browser talks to the database directly. Without RLS anyone with the public key can read every row.", fix: "alter table <name> enable row level security; and add policies that tie rows to the signed-in user or organisation." },
   "VT-RLS-002": { severity: "warn", title: "Row Level Security cannot be verified", why: "The app reads and writes Supabase tables from the code, but the repository has no migrations, so nobody can see whether RLS is on.", fix: "Export the schema to supabase/migrations (supabase db pull) and enable RLS with policies on every table." },
   "VT-RLS-003": { severity: "risk", title: "Policy lets everyone read personal data", why: "A policy with using (true) makes every row readable for anyone with the public key – RLS is on, but it protects nothing.", fix: "Replace using (true) with a condition such as using (auth.uid() = user_id) or membership of the organisation." },
-  "VT-BUCKET-001": { severity: "info", title: "Public storage bucket", why: "Files in a public bucket can be downloaded by anyone who has or guesses the URL.", fix: "Keep public buckets for public assets only (logos, images). Use a private bucket with signed URLs for documents and uploads." },
+  "VT-BUCKET-001": { severity: "warn", title: "Public storage bucket", why: "Files in a public bucket can be downloaded by anyone who has or guesses the URL.", fix: "Keep public buckets for public assets only (logos, images). Use a private bucket with signed URLs for documents and uploads." },
   "VT-STORE-001": { severity: "warn", title: "Personal data stored in the browser", why: "localStorage and sessionStorage are readable by any script on the page and stay on shared computers. Health or ID data there is a serious exposure.", fix: "Keep personal data on the server and store only an identifier or session token in the browser." },
   "VT-URL-001": { severity: "warn", title: "Personal data sent in a URL to a third party", why: "Names or emails in a URL are sent to another company and end up in their logs and in browser history.", fix: "Use a random id or a hash instead of the person's data, or generate the image/resource yourself." },
   "VT-LOG-001": { severity: "risk", title: "Personal data written to logs", why: "Logs end up at your hosting or monitoring provider, often outside the EU and readable by the whole team, for weeks.", fix: "Log identifiers instead of people, e.g. { id: user.id } instead of the user object, and keep log retention short." },
@@ -24,6 +24,15 @@ export const RULES = {
   "VT-STORE-002": { severity: "warn", title: "Tokens or credentials saved to disk", why: "Session tokens, refresh tokens and credentials in a file give full access to the accounts behind them – for anyone who can read the disk, the backup or the NAS.", fix: "Keep the folder private and encrypted, limit who can read it, and delete tokens when they are no longer needed. Document where they are stored." },
   "VT-PII-001": { severity: "warn", title: "Real-looking personal data in test or seed data", why: "Email addresses and phone numbers in seed files and fixtures are often copied from real people – and are then shared with everyone who can read the repository.", fix: "Replace them with clearly fake data (e.g. name@example.com) or generate them with a library such as Faker." },
   "VT-CHILD-001": { severity: "warn", title: "Data about children", why: "Children's data has stronger protection under GDPR (Art. 8, recital 38). Sending it to more systems – especially AI providers outside the EU – usually needs a risk assessment (DPIA) and a clear legal basis.", fix: "Map every place the data goes in privacy.yaml, keep it to what is needed, prefer EU or local processing, and do a DPIA before sharing it with others." },
+  "VT-ERR-001": { severity: "warn", title: "Error tracking sends personal data", why: "With 'send default PII' turned on, the error tracker receives IP addresses, cookies, request bodies and user details with every error – usually stored in the US for months.", fix: "Turn sendDefaultPii off, scrub data in beforeSend, and choose the vendor's EU region." },
+  "VT-REPLAY-001": { severity: "warn", title: "Session recording of users", why: "Session replay records what users see and type – names, addresses, messages – and sends it to the vendor. It needs consent and masking of personal data.", fix: "Load it only after consent, keep masking of text and inputs on, and exclude pages with personal data." },
+  "VT-SPECIAL-001": { severity: "warn", title: "Special category data (Art. 9)", why: "Health, religion, ethnicity, sexual orientation, political opinions, union membership, biometric and genetic data are forbidden to process unless one of the exceptions in Article 9 applies, and usually require a DPIA.", fix: "Collect only what the purpose needs, document the Article 9 exception, restrict access to the table and record it in privacy.yaml." },
+  "VT-IP-001": { severity: "info", title: "IP addresses stored", why: "An IP address is personal data. Stored in full and kept forever, it can track a person across visits.", fix: "Store it only if needed, shorten it (e.g. drop the last octet) and delete it after a short period." },
+  "VT-LOC-001": { severity: "warn", title: "Precise location collected", why: "A precise location shows where a person lives, works and goes. Collected without a clear purpose and deletion, it is one of the most revealing kinds of personal data.", fix: "Ask only when the feature needs it, round or drop coordinates you do not need, and record purpose and retention in privacy.yaml." },
+  "VT-HTTP-001": { severity: "warn", title: "Data sent over unencrypted http://", why: "Over http:// everything – personal data, tokens, passwords – travels in clear text and can be read or changed on the way.", fix: "Use https:// for every endpoint outside your own machine." },
+  "VT-PWD-001": { severity: "risk", title: "Passwords stored without hashing", why: "Passwords kept in clear text (or reversible form) are exposed in full by any leak – and people reuse them elsewhere.", fix: "Hash passwords with bcrypt, scrypt or argon2 before storing them, or use a managed sign-in service." },
+  "VT-DSR-002": { severity: "info", title: "No way for users to get their data", why: "Users have the right of access (Art. 15) and to data portability (Art. 20). Without an export, every request is handled by hand.", fix: "Add a 'download my data' function that returns the user's data in a machine-readable format such as JSON." },
+  "VT-MAIL-001": { severity: "info", title: "Marketing emails", why: "Newsletters and marketing emails are a different purpose from order confirmations and need their own, documented consent and an easy unsubscribe.", fix: "Collect explicit consent (not pre-ticked), keep proof of it, honour unsubscribes and record the email vendor in privacy.yaml." },
   "VT-DEV-001": { severity: "info", title: "Personal data shown or played on a shared device", why: "Data read aloud on a smart speaker or shown on a TV can be heard or seen by anyone in the room, and the device belongs to a third party.", fix: "Limit what is played, avoid names and sensitive details, and let the user choose the device and time." },
   "VT-DSR-001": { severity: "info", title: "No account deletion path found", why: "Users have the right to erasure. Without a deletion function the request has to be handled by hand in the database.", fix: "Add a 'delete my account' action that removes the user's data (and auth user) across tables." },
 };
@@ -62,9 +71,94 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   // VT-SHEET-001
   for (const v of vendors.filter((v) => v.category === "spreadsheet")) out.push(f("VT-SHEET-001", v.evidence[0].file, v.evidence[0].line, `${v.name} (${v.evidence[0].how})`));
 
+  // VT-LOC-001: precise location read in code (browser, React Native/Expo, mobile)
+  const GEO = /\b(navigator\.geolocation\.(getCurrentPosition|watchPosition)|Location\.getCurrentPositionAsync|expo-location|react-native-geolocation|Geolocation\.getCurrentPosition|CLLocationManager|FusedLocationProviderClient|requestLocationUpdates)/;
+  for (const x of code) {
+    if (isTestFile(x.path)) continue;
+    const i = x.lines.findIndex((l) => !isComment(l) && GEO.test(l));
+    if (i >= 0) out.push(f("VT-LOC-001", x.path, i + 1, `${x.lines[i].trim().slice(0, 80)}`));
+  }
+
+  // VT-HTTP-001: calls to http:// endpoints outside the developer's own machine
+  const LOCAL = /^http:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|host\.docker\.internal|[\w-]+\.(local|localhost|test|internal|example)\b|[\w-]+:\d|[\w-]+\/|[\w-]+$)/i;
+  const NOT_ENDPOINT = /^http:\/\/(www\.w3\.org|schemas\.|xmlns|purl\.org|ns\.adobe|json-schema\.org|www\.apache\.org|example\.(com|org|net))/i;
+  const CALL = /\b(fetch|axios(\.\w+)?|requests\.\w+|httpx\.\w+|http\.(Post|Get|NewRequest|PostForm)|HttpClient|got|ky|\$http|urlopen|RestTemplate|WebClient|HttpRequest|Net::HTTP|Faraday|curl_init|Http::\w+)\s*[(.]/;
+  const SECRET_NEAR = /authorization|bearer|token|password|passwd|api[_-]?key|secret|cpr|ssn/i;
+  for (const x of code) {
+    if (isTestFile(x.path)) continue;
+    for (let i = 0; i < x.lines.length; i++) {
+      const l = x.lines[i];
+      if (isComment(l)) continue;
+      const m = l.match(/["'`](http:\/\/[^"'`\s]+)/);
+      if (!m || LOCAL.test(m[1]) || NOT_ENDPOINT.test(m[1]) || !CALL.test(l)) continue;
+      const near = x.lines.slice(Math.max(0, i - 3), i + 4).join("\n");
+      const finding = f("VT-HTTP-001", x.path, i + 1, `${m[1].slice(0, 80)}${SECRET_NEAR.test(near) ? " – with credentials" : ""}`);
+      if (SECRET_NEAR.test(near)) finding.severity = "risk";
+      out.push(finding);
+      break;
+    }
+  }
+
+  // VT-MAIL-001: marketing email vendors (newsletters need their own consent)
+  for (const v of vendors.filter((v) => v.marketing)) {
+    if (v.id === "mailchimp" && v.evidence.every((e) => /transactional|mandrill/i.test(e.how))) continue;
+    out.push({ ...f("VT-MAIL-001", inCode(v).file, inCode(v).line, `${v.name}: newsletters and marketing need separate consent`), vendor: v.id });
+  }
+
+  // VT-ERR-001: error trackers told to send personal data (Sentry and similar SDKs, all languages)
+  const SEND_PII = /\b(sendDefaultPii\s*:\s*true|send_default_pii\s*=\s*True|SendDefaultPII\s*:\s*true|SendDefaultPii\s*=\s*true|setSendDefaultPii\(\s*true|send_default_pii:\s*true|"sendDefaultPii"\s*:\s*true)/;
+  for (const x of files) {
+    if (isTestFile(x.path)) continue;
+    const i = x.lines.findIndex((l) => !isComment(l) && SEND_PII.test(l));
+    if (i >= 0) out.push(f("VT-ERR-001", x.path, i + 1, "sendDefaultPii is on"));
+  }
+
+  // VT-REPLAY-001: session replay – vendors that record sessions, or a replay integration turned on in code
+  const REPLAY = /\b(replayIntegration\s*\(|new\s+Sentry\.Replay\s*\(|Sentry\.replayIntegration|LogRocket\.init\s*\(|FullStory\.init|FS\.init\s*\(|@fullstory\/browser|cdn\.mouseflow\.com|smartlook|session_recording\s*:\s*\{|disable_session_recording\s*:\s*false|static\.hotjar\.com|clarity\.ms\/tag)/;
+  const NO_MASK = /\b(maskAllText|maskAllInputs|mask_all_text|mask_all_inputs|maskAllInputs)\s*:\s*false|recordInputs?\s*:\s*true/;
+  for (const x of files) {
+    if (isTestFile(x.path) || !CODE.test(x.path) && !/\.html?$/.test(x.path)) continue;
+    const i = x.lines.findIndex((l) => !isComment(l) && REPLAY.test(l));
+    if (i < 0) continue;
+    const unmasked = NO_MASK.test(x.text);
+    const finding = f("VT-REPLAY-001", x.path, i + 1, `${x.lines[i].trim().slice(0, 80)}${unmasked ? " – masking turned off" : ""}`);
+    if (unmasked) finding.severity = "risk";
+    out.push(finding);
+  }
+
   // VT-RLS-001 and VT-RET-001 from migrations
   const hasCron = files.some((x) => /cron\.schedule|deleteMany\(\s*\{\s*where:\s*\{\s*\w*(created|updated|expires)\w*\s*:\s*\{\s*lt/i.test(x.text));
   const usesSupabase = vendors.some((v) => v.id === "supabase");
+
+  // VT-SPECIAL-001 / VT-IP-001 / VT-LOC-001 / VT-PWD-001: what the tables hold
+  const HASHING = /\b(bcrypt|argon2|scrypt|pbkdf2|password_hash\s*\(|hashpw|PasswordHasher|BCrypt|make_password|has_secure_password|Hash::make|passlib|werkzeug\.security|generate_password_hash|hashPassword|crypto\.subtle\.deriveBits)/i;
+  const managedAuth = vendors.some((v) => v.category === "auth") || files.some((x) => /\.auth\.(signUp|signInWithPassword|signInWithOtp|signInWithOAuth)|next-auth|@auth\/core|firebase\/auth|getAuth\(/.test(x.text));
+  const hashes = files.some((x) => !isTestFile(x.path) && HASHING.test(x.text));
+  for (const t of tables.filter((t) => t.personal)) {
+    const noRls = !t.rls && !t.orm && usesSupabase && /supabase|migrations/.test(t.file);
+    const noRetention = !t.retentionJob && !hasCron;
+    const special = t.fields.filter((x) => x.pii.special && x.pii.category !== "national_id");
+    if (special.length) {
+      const finding = f("VT-SPECIAL-001", t.file, t.line, `Table ${t.name}: ${[...new Set(special.map((x) => `${x.pii.category.replace(/_/g, " ")} (${x.column})`))].join(", ")}${noRls ? " – and no Row Level Security" : ""}`);
+      if (noRls) finding.severity = "risk";
+      out.push(finding);
+    }
+    const ip = t.fields.filter((x) => x.pii.category === "ip_address" && /ip|addr/i.test(x.column));
+    if (ip.length) {
+      const finding = f("VT-IP-001", t.file, t.line, `Table ${t.name}: ${ip.map((x) => x.column).join(", ")}${noRetention ? " – no deletion rule" : ""}`);
+      if (noRetention) finding.severity = "warn";
+      out.push(finding);
+    }
+    const loc = t.fields.filter((x) => x.pii.category === "location");
+    if (loc.length) out.push(f("VT-LOC-001", t.file, t.line, `Table ${t.name}: ${loc.map((x) => x.column).join(", ")}`));
+  }
+  // Passwords: a password column that is not a hash, no hashing anywhere, and no managed sign-in service.
+  if (!managedAuth && !hashes) {
+    for (const t of tables) {
+      const pw = (t.columns ?? []).find((c) => /^(password|passwd|pwd|adgangskode|passwort|mot_?de_?passe)$/i.test(String(c).replace(/["`']/g, "")));
+      if (pw) out.push(f("VT-PWD-001", t.file, t.line, `Table ${t.name}: column ${pw} and no password hashing found in the code`));
+    }
+  }
   for (const t of tables.filter((t) => t.personal && t.schema === "public")) {
     const cats = [...new Set(t.fields.map((x) => x.pii.category))].join(", ") || "person records";
     // RLS only matters when the browser can reach the database directly (Supabase).
@@ -75,17 +169,29 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   // VT-LOG-001: logging calls with personal data
   // Logging calls in JavaScript, Python, Go, Java/Kotlin, C#, Ruby and PHP.
   const LOG = /\b(console\.(log|info|warn|error|debug)|_?logger\.(info|warn|warning|error|debug|trace|log|fatal)|log\.(info|warn|error|debug|trace|print|printf|println|fatal|fatalf)|print|println|logging\.(info|warning|error|debug)|fmt\.(print|printf|println|fprintf|fprintln)|slog\.(info|warn|error|debug)|System\.(out|err)\.(println|print|printf)|Console\.(WriteLine|Write)|_?logger\.Log(Information|Warning|Error|Debug|Trace|Critical)|Log\.(Information|Warning|Error|Debug|Verbose|Fatal)|Rails\.logger\.(info|warn|error|debug)|error_log|var_dump|print_r|Log::(info|warning|error|debug))\s*\(|^\s*(puts|p|pp)\s+(?=[\w"'])/i;
+  // Printing to the screen is not logging when the program is a command-line tool: the person who ran the command
+  // asked to see that data. Real loggers (log., slog., logger., logging.) and stderr still count everywhere.
+  const STDOUT = /^(print|println|fmt\.(print|printf|println)|System\.out\.|Console\.Write|puts|p|pp|var_dump|print_r|console\.(log|info))/i;
+  const CLI_PATH = /(^|\/)(cmd|cli|commands?|bin|scripts?|tools?)\//i;
+  const CLI_LIB = /spf13\/cobra|urfave\/cli|alecthomas\/kong|^\s*import\s+(click|typer|argparse)|from\s+(click|typer|argparse)\s+import|["'](commander|yargs|cac|meow|clipanion|@oclif\/core)["']|picocli|System\.CommandLine|\bthor\b|OptionParser/m;
   for (const x of code) {
     if (isTestFile(x.path)) continue;
     const formContext = /req(uest)?\.body|formData|\.json\(\)|email/i.test(x.text);
+    const cliOutput = CLI_PATH.test(x.path) || CLI_LIB.test(x.text);
+    const hits = [];
     x.lines.forEach((l, i) => {
       if (isComment(l)) return;
       const m = l.match(LOG);
       if (!m) return;
+      const call = (m[1] ?? m[0]).trim();
+      // Go/PHP writers: only stderr is a log; Fprintf into a buffer, a file or an HTTP response is not.
+      if (/^fmt\.fprint/i.test(call) && !/os\.Stderr/.test(l)) return;
+      if (cliOutput && STDOUT.test(call)) return;
       const raw = l.slice(l.indexOf(m[0]) + m[0].length);
       // Values interpolated into the message: \`${user.email}\`, f"{user.email}", $"{user.Email}", "#{user.email}".
       const inside = [...raw.matchAll(/[$#]?\{\s*([A-Za-z_][\w.]*)\s*\}/g)].map((x) => x[1]);
-      const args = raw.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "");
+      // Strings out, and counts: len(users), count($rows), users.length say how many, not who.
+      const args = raw.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "").replace(/\b(len|count|cap|size|sizeof)\s*\([^()]*\)/gi, "").replace(/[\w.]+\.(length|size|count)\b(\(\))?/g, "");
       // Java/Kotlin getters read as fields: patient.getDiagnosis() → patient.diagnosis
       const getters = [...raw.matchAll(/\b([a-z_]\w*)\.(?:get|is)([A-Z]\w*)\(\)/g)].map((x) => `${x[1]}.${x[2][0].toLowerCase()}${x[2].slice(1)}`);
       const ids = [...(args.match(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g) || []), ...inside, ...getters];
@@ -100,11 +206,18 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
         const pii = obj ? null : classifyField(last);
         const body = /^(req|request)\.body$|^formData$|^body$/.test(id);
         if ((pii && pii.category !== "credentials") || obj || body) {
-          out.push(f("VT-LOG-001", x.path, i + 1, `${m[1] ?? m[0].trim()}(${id}…)${pii ? ` – ${pii.category}` : obj ? " – whole person object" : " – raw request body"}`));
+          hits.push({ line: i + 1, call, id, what: pii ? pii.category : obj ? "whole person object" : "raw request body" });
           break;
         }
       }
     });
+    // One finding per file: the first place, how many places, and what kind of data.
+    if (hits.length) {
+      const h = hits[0];
+      const kinds = [...new Set(hits.map((x) => x.what))].join(", ");
+      const detail = hits.length === 1 ? `${h.call}(${h.id}…) – ${h.what}` : `${hits.length} places (lines ${hits.slice(0, 6).map((x) => x.line).join(", ")}${hits.length > 6 ? " …" : ""}) – ${kinds}`;
+      out.push(f("VT-LOG-001", x.path, h.line, detail));
+    }
   }
 
   // VT-CPR-001: national ID numbers for the countries behind our document languages
@@ -283,7 +396,13 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
 
   // VT-RLS-003 / VT-BUCKET-001
   for (const t of tables.filter((t) => t.personal && t.openRead)) out.push(f("VT-RLS-003", t.file, t.line, `Table ${t.name}: select policy using (true)`));
-  for (const b of tables.publicBuckets || []) out.push(f("VT-BUCKET-001", b.file, b.line, `Bucket "${b.bucket}" is public`));
+  for (const b of tables.publicBuckets || []) {
+    // A bucket named for users' files (uploads, documents, CVs, IDs …) being public is critical.
+    const userFiles = /(upload|document|doc|file|attachment|cv|resume|passport|id_?card|identity|invoice|receipt|medical|journal|avatar|profile|photo|private|kyc)/i.test(b.bucket);
+    const finding = f("VT-BUCKET-001", b.file, b.line, `Bucket "${b.bucket}" is public${userFiles ? " – its name suggests users' files" : ""}`);
+    if (userFiles) finding.severity = "risk";
+    out.push(finding);
+  }
 
   // VT-RLS-002: Supabase tables used in code but no migrations to check
   if (vendors.some((v) => v.id === "supabase") && !tables.length) {
@@ -349,6 +468,8 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const personal = tables.some((t) => t.personal) || vendors.some((v) => v.category === "auth" || v.id === "supabase");
   const DELETE = /deleteUser|delete_user|deleteAccount|delete_account|delete-account|removeAccount|auth\.admin\.deleteUser|slet[\w-]*konto|sletKonto|deleteMe/i;
   if (personal && !code.some((x) => DELETE.test(x.text))) out.push(f("VT-DSR-001", "", 0, "No function found that deletes a user and their data"));
+  const EXPORT = /export_?(user|account|my|personal)?_?data|exportMyData|downloadMyData|download_my_data|data_?export|getMyData|get_my_data|takeout|gdpr_?export|portability|exportAccount/i;
+  if (personal && !code.some((x) => EXPORT.test(x.text))) out.push(f("VT-DSR-002", "", 0, "No function found that gives users their data (access or export)"));
 
   // De-duplicate identical rule+file+line
   const seen = new Set();

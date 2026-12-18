@@ -27,7 +27,11 @@ export const VENDORS = [
   { id: "postmark", name: "Postmark", country: "US", transfer: "check", category: "email", packages: ["postmark"] },
   { id: "mailgun", name: "Mailgun", country: "US (EU region available)", transfer: "check", category: "email", packages: ["mailgun.js", "mailgun-js"] },
   { id: "brevo", name: "Brevo", country: "FR", transfer: "eu", category: "email", packages: ["@getbrevo/brevo", "sib-api-v3-sdk"] },
-  { id: "mailchimp", name: "Mailchimp (Intuit)", country: "US", transfer: "dpf", category: "email", prefixes: ["@mailchimp/"] },
+  { id: "mailchimp", name: "Mailchimp (Intuit)", country: "US", transfer: "dpf", category: "email", marketing: true, prefixes: ["@mailchimp/"], urls: ["api.mailchimp.com"] },
+  { id: "klaviyo", name: "Klaviyo", country: "US", transfer: "check", category: "email", marketing: true, packages: ["klaviyo-api"], urls: ["a.klaviyo.com"] },
+  { id: "mailerlite", name: "MailerLite", country: "LT", transfer: "eu", category: "email", marketing: true, packages: ["@mailerlite/mailerlite-nodejs"], urls: ["connect.mailerlite.com"] },
+  { id: "kit", name: "Kit (ConvertKit)", country: "US", transfer: "check", category: "email", marketing: true, urls: ["api.convertkit.com", "api.kit.com"] },
+  { id: "activecampaign", name: "ActiveCampaign", country: "US", transfer: "check", category: "email", marketing: true, packages: ["@activecampaign/activecampaign-api"], urls: ["api-us1.com"] },
   { id: "twilio", name: "Twilio", country: "US", transfer: "dpf", urls: ["api.twilio.com"], category: "sms", packages: ["twilio"] },
   // AI
   { id: "openai", name: "OpenAI", country: "US", transfer: "check", category: "ai", packages: ["openai", "@ai-sdk/openai"], prefixes: ["@openai/"], urls: ["api.openai.com"], env: ["OPENAI_API_KEY"] },
