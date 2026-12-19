@@ -5,18 +5,35 @@ Made for apps built with AI tools (Lovable, Bolt, Cursor, Claude Code, Copilot) 
 
 - **Runs locally.** Your code never leaves your machine. No account, no network calls.
 - **No dependencies.** Node 20 or newer.
-- **Built for CI.** Exit code 1 when there are findings at or above `--fail-on`.
+- **Built for CI.** Exit code 1 when there are findings at or above `--fail-on`. JSON and SARIF output.
+- **Deterministic.** Rule-based, no AI: the same commit gives the same findings. A few hundred files take well under a second.
 
 ```bash
 npx veritrail-cli scan                 # scan this folder, print findings, write privacy.yaml
 npx veritrail-cli scan ./my-app        # scan another folder
 npx veritrail-cli scan --json          # findings as JSON
+npx veritrail-cli scan --sarif out.sarif  # SARIF 2.1.0 for GitHub code scanning (--sarif - prints it)
 npx veritrail-cli scan --no-write      # do not write privacy.yaml
 npx veritrail-cli scan --fail-on warn  # fail the build on warnings too (default: risk; or never)
 npx veritrail-cli scan --show-ignored  # list findings ignored with veritrail-ignore or in privacy.yaml
 npx veritrail-cli explain VT-RLS-001   # why a rule matters and how to fix it
 npx veritrail-cli rules                # all rules
 ```
+
+```text
+◆ Veritrail · scanning . (214 files)
+
+✗ risk  VT-RLS-001   Table with personal data and no Row Level Security
+        supabase/migrations/001_init.sql:3  Table profiles (email, name)
+! warn  VT-VEN-001   Non-EU vendor without a verified transfer basis
+        src/lib/mail.ts:1  Resend – US
+
+Data map  4 processing activities · 5 vendors (Supabase, Stripe, Resend, OpenAI, Vercel)
+Findings  1 risk · 3 warn · 2 info
+✓ wrote privacy.yaml
+```
+
+Questions a senior developer asks first – permissions, noise, determinism, self-hosting, leaving – are answered in [For engineers: 10 straight answers](https://veritrail.eu/docs/engineers/).
 
 ## What it finds
 
@@ -58,18 +75,59 @@ Ignored findings are not counted and do not fail `--fail-on`. They are listed wi
 The data map as a file in your repository: processing activities, data categories, recipients and transfers.
 Lines marked `# detected` are rewritten on every scan. Lines marked `# human` – purpose, legal basis, data subjects, retention, DPA – are yours and are kept.
 
+**Correct a vendor** (self-hosted, EU region): add `# human` to `country`, `transfer` or `hosting`, and the rules use your value. A self-hosted Supabase (its own URL instead of `supabase.co`) and the EU regions of PostHog and Sentry are recognised from URLs in code and `.env` files.
+
+**Define your own vendor** – an internal API, a private SDK, a vendor the catalogue doesn't know. With `packages` or `urls` it is found in the code:
+
+```yaml
+vendors:
+  - id: acme-crm
+    custom: true                 # human
+    name: Acme CRM               # human
+    country: DE                  # human
+    transfer: eu                 # human
+    dpa: yes                     # human
+    packages: ["@acme/crm-sdk"]  # human
+    urls: [api.acme-crm.de]      # human
+```
+
 ## In CI
 
 ```yaml
-# GitHub Actions
-- run: npx veritrail-cli scan --no-write --fail-on risk
+# .github/workflows/veritrail.yml – findings in the Security tab
+name: veritrail
+on: [pull_request, push]
+permissions: { contents: read, security-events: write }
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npx veritrail-cli@latest scan --no-write --sarif veritrail.sarif --fail-on risk
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with: { sarif_file: veritrail.sarif, category: veritrail }
 ```
+
+```yaml
+# .gitlab-ci.yml
+veritrail:
+  image: node:22
+  script:
+    - npx veritrail-cli@latest scan --no-write --json --fail-on risk > veritrail.json
+  artifacts: { when: always, paths: [veritrail.json] }
+```
+
+Exit codes: `0` nothing at or above `--fail-on`, `1` findings, `2` unknown command or rule.
 
 ## Limits
 
 - Recognition is based on names and patterns, not full data flow analysis: a field called `x` that holds an email is not found.
 - Browser storage and forms are checked in JavaScript/TypeScript only. Personal data in logs, tokens written to files and hard-coded passwords are checked in every supported language.
-- The cloud region of some services (e.g. Supabase) is chosen in their dashboard and cannot be seen in the code.
+- The cloud region of some services (e.g. a Supabase cloud project) is chosen in their dashboard and cannot be seen in the code – record it with `# human` in privacy.yaml.
+- Settings made only in a dashboard (e.g. Row Level Security switched on without a migration) are not visible.
 - Transfer bases in the vendor catalogue are marked `dpf` only where they are well known; everything else says `check`.
 - Veritrail documents what your code does. It is not legal advice.
 

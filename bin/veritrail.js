@@ -5,12 +5,13 @@ import { listFiles, readFiles } from "../src/files.js";
 import { RULES } from "../src/rules.js";
 import { readHuman } from "../src/privacy-yaml.js";
 import { VERSION, scanFiles } from "../src/scan.js";
+import { toSarif } from "../src/sarif.js";
 
 const args = process.argv.slice(2);
 const cmd = args[0] && !args[0].startsWith("-") ? args.shift() : "scan";
 const flag = (n) => args.includes(n);
 const opt = (n, d) => { const i = args.indexOf(n); return i > -1 && args[i + 1] ? args[i + 1] : d; };
-const tty = process.stdout.isTTY && !flag("--json");
+const tty = process.stdout.isTTY && !flag("--json") && opt("--sarif") !== "-";
 const c = (code, s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : s);
 const SEV = { risk: ["31", "✗ risk"], warn: ["33", "! warn"], info: ["36", "· info"] };
 
@@ -21,17 +22,24 @@ if (cmd === "explain") {
   process.exit(0);
 }
 if (cmd === "rules") { for (const [id, r] of Object.entries(RULES)) console.log(`${id.padEnd(13)} ${r.severity.padEnd(5)} ${r.title}`); process.exit(0); }
-if (cmd !== "scan") { console.log("Usage: npx veritrail-cli scan [dir] [--json] [--no-write] [--fail-on risk|warn|never] [--show-ignored]\n       npx veritrail-cli explain <rule>\n       npx veritrail-cli rules"); process.exit(2); }
+if (cmd !== "scan") { console.log("Usage: npx veritrail-cli scan [dir] [--json] [--sarif <file>|-] [--no-write] [--fail-on risk|warn|never] [--show-ignored]\n       npx veritrail-cli explain <rule>\n       npx veritrail-cli rules"); process.exit(2); }
 
-const root = path.resolve(args.find((a) => !a.startsWith("-") && a !== opt("--fail-on", "") && a !== opt("--out", "")) || ".");
+const root = path.resolve(args.find((a) => !a.startsWith("-") && a !== opt("--fail-on", "") && a !== opt("--out", "") && a !== opt("--sarif", "")) || ".");
 const started = Date.now();
 const files = readFiles(root, listFiles(root));
 const yamlFile = opt("--out") ? path.resolve(opt("--out")) : path.join(root, "privacy.yaml");
-const { human, vendorIds, ignores } = readHuman(path.join(root, "privacy.yaml"));
-const r = scanFiles(files, { name: path.basename(root), human, vendorIds, ignores });
+const { human, vendorIds, ignores, customVendors } = readHuman(path.join(root, "privacy.yaml"));
+const r = scanFiles(files, { name: path.basename(root), human, vendorIds, ignores, customVendors });
 if (!flag("--no-write")) writeFileSync(yamlFile, r.yaml);
+// SARIF for GitHub code scanning and other CI tools: to a file, or to stdout with "--sarif -".
+if (flag("--sarif")) {
+  const target = opt("--sarif", "veritrail.sarif");
+  const sarif = JSON.stringify(toSarif(r, { version: VERSION }), null, 2);
+  if (target === "-") console.log(sarif); else writeFileSync(path.resolve(target), sarif);
+}
 
-if (flag("--json")) {
+if (flag("--sarif") && opt("--sarif") === "-") { /* stdout is the SARIF document */ }
+else if (flag("--json")) {
   const { yaml, counts, activities, uploads, accounts, ...out } = r;
   console.log(JSON.stringify(out, null, 2));
 } else {

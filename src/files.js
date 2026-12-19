@@ -9,7 +9,9 @@ const TEXT_EXT = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", 
 const MANIFESTS = /^(requirements([-_.][\w.-]*)?\.(txt|in)|Pipfile|go\.mod|Gemfile|pom\.xml|packages\.config|Directory\.Packages\.props|[\w.-]+\.(cs|fs|vb)proj)$/;
 const MAX_BYTES = 600_000;
 /** A file that starts with this comment is skipped, e.g. a vendored copy of the rules themselves. */
-const IGNORE_MARK = /veritrail-ignore-file/;
+// A bare "veritrail-ignore-file" skips the file. With rule IDs and a reason it is a decision: the file is read and
+// its findings are listed under Ignored (see suppress.js).
+const IGNORE_MARK = /veritrail-ignore-file(?!\s+VT-)/;
 
 /** Lists the files to scan. Uses git when available, so ignored files (.env.local, build output) are never read. */
 export function listFiles(root) {
@@ -99,5 +101,5 @@ export function readFiles(root, files) {
 
 export const isClientFile = (p) => /(^|\/)(app|pages|components|src\/app|src\/components|src\/pages|public)\//.test(p) && !/(^|\/)(api|server|actions?)(\/|\.)/.test(p) && !/route\.(t|j)s$/.test(p);
 // Test files in every supported language: tests/, spec/, x.test.ts, x_test.go, test_x.py, XTest.java, XTests.cs, x_spec.rb.
-export const isTestFile = (p) => /(^|\/)(__tests__|tests?|fixtures?|seed|eksempler|examples?)\//i.test(p) || /\.(test|spec)\./.test(p) || /seed/i.test(p)
+export const isTestFile = (p) => /(^|\/)(__tests__|__mocks__|mocks?|tests?|fixtures?|seed|eksempler|examples?|\.storybook|stories)\//i.test(p) || /\.(test|spec|stories|story)\./.test(p) || /\.d\.(m|c)?ts$/.test(p) || /seed/i.test(p)
   || /(_test\.(go|py)|(^|\/)test_\w+\.py|_spec\.rb|Tests?\.(java|kt|cs))$/.test(p) || /(^|\/)spec\/.+\.rb$/.test(p);

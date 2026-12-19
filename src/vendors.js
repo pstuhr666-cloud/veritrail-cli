@@ -26,7 +26,7 @@ export const VENDORS = [
   { id: "sendgrid", name: "Twilio SendGrid", country: "US", transfer: "dpf", category: "email", packages: ["@sendgrid/mail"] },
   { id: "postmark", name: "Postmark", country: "US", transfer: "check", category: "email", packages: ["postmark"] },
   { id: "mailgun", name: "Mailgun", country: "US (EU region available)", transfer: "check", category: "email", packages: ["mailgun.js", "mailgun-js"] },
-  { id: "brevo", name: "Brevo", country: "FR", transfer: "eu", category: "email", packages: ["@getbrevo/brevo", "sib-api-v3-sdk"] },
+  { id: "brevo", name: "Brevo", country: "FR", transfer: "eu", category: "email", packages: ["@getbrevo/brevo", "sib-api-v3-sdk"], urls: ["api.brevo.com", "api.sendinblue.com", "smtp-relay.brevo.com"], env: ["BREVO_API_KEY", "SENDINBLUE_API_KEY"] },
   { id: "mailchimp", name: "Mailchimp (Intuit)", country: "US", transfer: "dpf", category: "email", marketing: true, prefixes: ["@mailchimp/"], urls: ["api.mailchimp.com"] },
   { id: "klaviyo", name: "Klaviyo", country: "US", transfer: "check", category: "email", marketing: true, packages: ["klaviyo-api"], urls: ["a.klaviyo.com"] },
   { id: "mailerlite", name: "MailerLite", country: "LT", transfer: "eu", category: "email", marketing: true, packages: ["@mailerlite/mailerlite-nodejs"], urls: ["connect.mailerlite.com"] },
@@ -118,8 +118,12 @@ const ECO = {
 };
 for (const v of VENDORS) if (ECO[v.id]) v.eco = ECO[v.id];
 
-/** Detects vendors from package manifests and imports (JavaScript and the languages in deps.js), URLs, env names and config files. */
-export function detectVendors(files) {
+/**
+ * Detects vendors from package manifests and imports (JavaScript and the languages in deps.js), URLs, env names and
+ * config files. `extra`: vendors the team defined itself in privacy.yaml (custom: true), matched by packages and URLs.
+ */
+export function detectVendors(files, extra = []) {
+  const VENDORS_ALL = [...VENDORS, ...extra];
   const found = new Map();
   const hit = (v, file, line, how) => {
     if (!found.has(v.id)) found.set(v.id, { ...v, evidence: [] });
@@ -131,7 +135,7 @@ export function detectVendors(files) {
     if (base === "package.json") {
       let deps = {};
       try { const j = JSON.parse(f.text); deps = { ...j.dependencies, ...j.devDependencies }; } catch { /* ignore */ }
-      for (const dep of Object.keys(deps)) for (const v of VENDORS)
+      for (const dep of Object.keys(deps)) for (const v of VENDORS_ALL)
         if ((v.packages || []).includes(dep) || (v.prefixes || []).some((p) => dep.startsWith(p))) hit(v, f.path, lineOf(f, `"${dep}"`), `package ${dep}`);
       continue;
     }
@@ -149,11 +153,11 @@ export function detectVendors(files) {
       f.lines.forEach((l, i) => {
         for (const m of l.matchAll(/(?:from\s+|require\(\s*|import\(\s*)["'`](?:npm:|https:\/\/esm\.sh\/|https:\/\/cdn\.skypack\.dev\/)?(@?[\w.-]+(?:\/[\w.-]+)?)(?:@[\w.^~-]+)?[^"'`]*["'`]/g)) {
           const dep = m[1];
-          for (const v of VENDORS) if ((v.packages || []).includes(dep) || (v.prefixes || []).some((p) => dep.startsWith(p))) hit(v, f.path, i + 1, `import ${dep}`);
+          for (const v of VENDORS_ALL) if ((v.packages || []).includes(dep) || (v.prefixes || []).some((p) => dep.startsWith(p))) hit(v, f.path, i + 1, `import ${dep}`);
         }
       });
     }
-    for (const v of VENDORS) {
+    for (const v of VENDORS_ALL) {
       if ((v.files || []).includes(base)) hit(v, f.path, 1, `config file ${base}`);
       for (const u of v.urls || []) { const ln = lineOf(f, u); if (ln) hit(v, f.path, ln, `URL ${u}`); }
       for (const re of v.code || []) { const i = f.lines.findIndex((l) => re.test(l)); if (i > -1) hit(v, f.path, i + 1, "API call"); }
@@ -162,7 +166,34 @@ export function detectVendors(files) {
   }
   // The general Google APIs entry only when no specific Google API was recognised.
   if (found.has("google-apis") && ["google-calendar", "google-drive", "gmail", "google-sheets"].some((id) => found.has(id))) found.delete("google-apis");
-  return [...found.values()];
+  const list = [...found.values()];
+  for (const v of list) { const h = hostingOf(v.id, files); if (h) Object.assign(v, h); }
+  return list;
+}
+
+/**
+ * Where a vendor actually runs, when the code or config says so: a self-hosted instance (its own URL, not the vendor's
+ * cloud) or the vendor's EU region. Only clear signals count; otherwise the catalogue's country stands.
+ */
+const HOSTING = {
+  supabase: { cloud: /\.supabase\.(co|in)\b/, url: /(SUPABASE_URL\s*=\s*|createClient\(\s*["'`])(https?:\/\/[^"'`\s]+)/ },
+  posthog: { cloud: /posthog\.com\b/, eu: /(^|\.)eu(\.i)?\.posthog\.com\b/, url: /(api_host\s*[:=]\s*["'`]|POSTHOG_HOST\s*=\s*)(https?:\/\/[^"'`\s]+)/ },
+  sentry: { cloud: /\.sentry\.io\b/, eu: /\.de\.sentry\.io\b/, url: /(dsn\s*[:=]\s*["'`]|SENTRY_DSN\s*=\s*)(https?:\/\/[^"'`\s]+)/ },
+};
+export function hostingOf(id, files) {
+  const spec = HOSTING[id];
+  if (!spec) return null;
+  const hosts = [];
+  for (const f of files) f.lines.forEach((l, i) => {
+    const m = l.match(spec.url);
+    if (m && !/\$\{|process\.env|import\.meta/.test(m[2])) { try { hosts.push({ host: new URL(m[2]).hostname, file: f.path, line: i + 1 }); } catch { /* not a URL */ } }
+  });
+  if (!hosts.length) return null;
+  if (spec.eu && hosts.every((h) => spec.eu.test(h.host))) return { country: "EU", transfer: "eu", hosting: `EU region (${hosts[0].host})` };
+  const own = hosts.filter((h) => !spec.cloud.test(h.host) && !/^(localhost|127\.|0\.0\.0\.0)/.test(h.host));
+  if (own.length && own.length === hosts.filter((h) => !/^(localhost|127\.|0\.0\.0\.0)/.test(h.host)).length)
+    return { country: "self-hosted", transfer: "self-hosted", hosting: `self-hosted at ${own[0].host} – set country in privacy.yaml`, hostingEvidence: `${own[0].file}:${own[0].line}` };
+  return null;
 }
 
 function lineOf(f, needle) {

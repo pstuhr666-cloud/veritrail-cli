@@ -13,21 +13,33 @@ const list = (a) => `[${a.map(q).join(", ")}]`;
 export function parseHuman(text) {
   const human = new Map(), vendorIds = new Set();
   const ignores = parseIgnores(text);
+  // Vendors the team defined itself (custom: true): every field of the entry, so the entry is kept as written.
+  const blocks = new Map();
   let section = "", id = "top";
   for (const raw of String(text).split(/\r?\n/)) {
     const top = raw.match(/^(\w+):/);
     if (top) { section = top[1]; id = section; }
     const item = raw.match(/^\s*-\s*id:\s*(\S+)/);
-    if (item) { id = `${section}:${item[1]}`; if (section === "vendors") vendorIds.add(item[1]); }
+    if (item) { id = `${section}:${item[1]}`; if (section === "vendors") { vendorIds.add(item[1]); blocks.set(item[1], {}); } }
     const kv = raw.match(/^\s+(\w+):\s*(.*?)\s*#\s*human\s*$/);
     if (kv && !/^"?TODO/.test(kv[2])) human.set(`${id}.${kv[1]}`, kv[2]);
+    const any = section === "vendors" && id.startsWith("vendors:") && raw.match(/^\s+(\w+):\s*(.*?)\s*(#.*)?$/);
+    if (any && any[1] !== "id") blocks.get(id.slice(8))[any[1]] = unquote(any[2]);
   }
-  return { human, vendorIds, ignores };
+  const customVendors = [...blocks].filter(([, b]) => b.custom === "true").map(([vid, b]) => ({
+    id: vid, name: b.name || vid, country: b.country || "unknown", transfer: b.transfer || "check", category: b.purpose || "custom",
+    packages: listOf(b.packages), urls: listOf(b.urls), custom: true, fields: b,
+  }));
+  return { human, vendorIds, ignores, customVendors };
 }
+
+const unquote = (s) => String(s).replace(/^"(.*)"$/, "$1");
+/** "[a, b]" or "a" → ["a", "b"] */
+const listOf = (v) => (!v ? [] : String(v).replace(/^\[|\]$/g, "").split(",").map((x) => unquote(x.trim())).filter(Boolean));
 
 /** Reads human-filled values from an existing privacy.yaml file on disk. */
 export function readHuman(file) {
-  if (!existsSync(file)) return { human: new Map(), vendorIds: null, ignores: [] };
+  if (!existsSync(file)) return { human: new Map(), vendorIds: null, ignores: [], customVendors: [] };
   return parseHuman(readFileSync(file, "utf8"));
 }
 
@@ -73,10 +85,21 @@ export function buildYaml({ system, builtWith = [], tables, vendors, uploads = [
   if (!vendors.length) L.push(`  []   # detected`);
   for (const v of vendors) {
     L.push(`  - id: ${v.id}`);
+    if (v.custom) {
+      // Defined by the team: written back as it was, with the evidence the scan found.
+      L.push(`    custom: true   # human`);
+      for (const k of ["name", "purpose", "country", "transfer", "hosting", "dpa", "packages", "urls"]) if (v.fields[k] !== undefined) L.push(`    ${k}: ${/^\[/.test(v.fields[k]) ? v.fields[k] : q(v.fields[k])}   # human`);
+      if (v.evidence[0]) L.push(`    evidence: ${q(`${v.evidence[0].file}:${v.evidence[0].line}`)}   # detected`);
+      continue;
+    }
+    const own = (k) => human.get(`vendors:${v.id}.${k}`);
     L.push(`    name: ${q(v.name)}   # detected`);
     L.push(`    purpose: ${v.category}   # detected`);
-    L.push(`    country: ${q(v.country)}   # detected`);
-    L.push(`    transfer: ${v.transfer === "check" ? '"check: verify DPF certification or sign SCCs"' : v.transfer}   # detected`);
+    // Country, transfer and hosting can be corrected by people (a self-hosted or EU instance): add "# human".
+    L.push(own("country") ? `    country: ${own("country")}   # human` : `    country: ${q(v.country)}   # detected`);
+    L.push(own("transfer") ? `    transfer: ${own("transfer")}   # human` : `    transfer: ${v.transfer === "check" ? '"check: verify DPF certification or sign SCCs"' : v.transfer}   # detected`);
+    if (own("hosting")) L.push(`    hosting: ${own("hosting")}   # human`);
+    else if (v.hosting) L.push(`    hosting: ${q(v.hosting)}   # detected`);
     L.push(`    dpa: ${h(`vendors:${v.id}.dpa`, '"TODO: yes/no – data processing agreement in place?"')}   # human`);
     L.push(`    evidence: ${q(`${v.evidence[0].file}:${v.evidence[0].line}`)}   # detected`);
   }
