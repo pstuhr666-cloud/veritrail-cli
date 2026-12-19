@@ -1,6 +1,7 @@
 import { parseSql } from "./sql.js";
 import { detectVendors } from "./vendors.js";
-import { runRules } from "./rules.js";
+import { erasureMap, runRules } from "./rules.js";
+import { isDevConfig } from "./files.js";
 import { buildYaml, parseHuman } from "./privacy-yaml.js";
 import { applySuppressions } from "./suppress.js";
 
@@ -30,7 +31,8 @@ export function scanFiles(files, { name = "system", human, vendorIds, ignores, c
   // Files marked "veritrail-ignore-file VT-…: reason" (example code, docs in strings) do not count as evidence of a vendor.
   const marked = new Set(files.filter((f) => /veritrail-ignore-file\s+VT-/.test(f.text.slice(0, 500))).map((f) => f.path));
   const detected = detectVendors(files, customVendors.filter((c) => c.packages.length || c.urls.length))
-    .map((v) => ({ ...v, evidence: v.evidence.filter((e) => !marked.has(e.file)) })).filter((v) => v.evidence.length);
+    // …and neither does development or test config (.env.development, docker-compose.dev.yml): not what runs in production.
+    .map((v) => ({ ...v, evidence: v.evidence.filter((e) => !marked.has(e.file) && !isDevConfig(e.file)) })).filter((v) => v.evidence.length);
   const vendors = [...detected, ...customVendors.filter((c) => !detected.some((d) => d.id === c.id)).map((c) => ({ ...c, evidence: [] }))];
   // People can correct where a vendor runs (self-hosted, EU region): "# human" values win over the catalogue.
   for (const v of vendors) {
@@ -57,7 +59,8 @@ export function scanFiles(files, { name = "system", human, vendorIds, ignores, c
   if (has(/(^|\/)CLAUDE\.md$/)) builtWith.push("Claude Code");
   if (has(/^\.github\/copilot-instructions\.md$/)) builtWith.push("GitHub Copilot");
   const system = (() => { try { return JSON.parse(files.find((x) => x.path === "package.json")?.text || "{}").name || name; } catch { return name; } })();
-  const yaml = buildYaml({ system, builtWith, tables, vendors, uploads, accounts: accountsFile ? accountsFile.path : null, findings, version: VERSION, human, ignores });
+  const erasure = erasureMap(files, vendors.filter((v) => v.evidence.length));
+  const yaml = buildYaml({ erasure, system, builtWith, tables, vendors, uploads, accounts: accountsFile ? accountsFile.path : null, findings, version: VERSION, human, ignores });
   const count = (s) => findings.filter((x) => x.severity === s).length;
   const personal = tables.filter((t) => t.personal && t.schema === "public");
   return {
@@ -67,5 +70,7 @@ export function scanFiles(files, { name = "system", human, vendorIds, ignores, c
     vendors: vendors.map((v) => ({ id: v.id, name: v.name, country: v.country, transfer: v.transfer, category: v.category, evidence: v.evidence, ...(v.hosting ? { hosting: v.hosting } : {}), ...(v.custom ? { custom: true } : {}) })),
     processing: tables.filter((t) => t.personal).map((t) => ({ table: t.name, rls: t.rls, fields: t.fields.map((x) => ({ column: x.column, category: x.pii.category })) })),
     uploads, accounts: accountsFile ? accountsFile.path : null,
+    // Where an account deletion reaches: per vendor that keeps a copy of the person, whether the code deletes it there.
+    erasure: { deletePath: erasure.deletePath, vendors: erasure.map(({ vendor, name, keeps, reached, evidence }) => ({ vendor, name, keeps, reached, evidence })) },
   };
 }

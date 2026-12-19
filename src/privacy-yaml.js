@@ -43,7 +43,7 @@ export function readHuman(file) {
   return parseHuman(readFileSync(file, "utf8"));
 }
 
-export function buildYaml({ system, builtWith = [], tables, vendors, uploads = [], accounts, findings, version, human, ignores = [] }) {
+export function buildYaml({ erasure = [], system, builtWith = [], tables, vendors, uploads = [], accounts, findings, version, human, ignores = [] }) {
   const h = (key, fallback) => human.get(key) ?? fallback;
   const store = vendors.some((v) => v.id === "supabase") ? "supabase" : vendors.some((v) => v.id === "firebase") ? "firebase" : "database";
   const counts = ["risk", "warn", "info"].map((s) => `${s}: ${findings.filter((x) => x.severity === s).length}`).join(", ");
@@ -102,6 +102,12 @@ export function buildYaml({ system, builtWith = [], tables, vendors, uploads = [
     else if (v.hosting) L.push(`    hosting: ${q(v.hosting)}   # detected`);
     L.push(`    dpa: ${h(`vendors:${v.id}.dpa`, '"TODO: yes/no – data processing agreement in place?"')}   # human`);
     L.push(`    evidence: ${q(`${v.evidence[0].file}:${v.evidence[0].line}`)}   # detected`);
+  }
+  // Right to erasure: does deleting an account reach the vendors that keep a copy?
+  if (erasure.length) {
+    L.push(`erasure:   # detected – what deleting an account reaches`);
+    L.push(`  delete_account: ${erasure.deletePath ? q(`${erasure.deletePath.file}:${erasure.deletePath.line}`) : '"none found – see VT-DSR-001"'}   # detected`);
+    for (const e of erasure) L.push(`  - vendor: ${e.vendor}   # ${e.keeps}: ${e.reached ? `deleted (${e.evidence})` : "NOT deleted – see VT-DSR-003"}`);
   }
   // Findings the team decided about. Written by people and kept on every scan; each needs a reason.
   if (ignores.length) {

@@ -1,5 +1,5 @@
 import { classifyField, isPersonObject } from "./pii.js";
-import { isClientFile, isTestFile } from "./files.js";
+import { isClientFile, isDevConfig, isTestFile } from "./files.js";
 
 // The rule set. Each finding: { rule, severity, title, file, line, detail }.
 
@@ -34,6 +34,8 @@ export const RULES = {
   "VT-DSR-002": { severity: "info", title: "No way for users to get their data", why: "Users have the right of access (Art. 15) and to data portability (Art. 20). Without an export, every request is handled by hand.", fix: "Add a 'download my data' function that returns the user's data in a machine-readable format such as JSON." },
   "VT-MAIL-001": { severity: "info", title: "Marketing emails", why: "Newsletters and marketing emails are a different purpose from order confirmations and need their own, documented consent and an easy unsubscribe.", fix: "Collect explicit consent (not pre-ticked), keep proof of it, honour unsubscribes and record the email vendor in privacy.yaml." },
   "VT-DEV-001": { severity: "info", title: "Personal data shown or played on a shared device", why: "Data read aloud on a smart speaker or shown on a TV can be heard or seen by anyone in the room, and the device belongs to a third party.", fix: "Limit what is played, avoid names and sensitive details, and let the user choose the device and time." },
+  "VT-DSR-003": { severity: "warn", title: "Account deletion does not reach every vendor", why: "When a user deletes their account, their data must also go from the services that keep a copy – the payment customer, the mailing list contact, the analytics person. Otherwise the erasure (Art. 17) is incomplete.", fix: "In the delete-account function, also delete the user at each listed vendor (for example stripe.customers.del, resend.contacts.remove), or document why the vendor must keep the data (e.g. invoices for bookkeeping)." },
+  "VT-AIACT-001": { severity: "info", title: "Generative AI shown to users (AI Act)", why: "Under Art. 50 of the EU AI Act, people must be told when they interact with an AI system such as a chatbot, and AI-generated audio, images or video must be marked as such. The obligations apply from August 2026.", fix: "Show a clear notice where users talk to AI (\"You are chatting with an AI assistant\"), label AI-generated images, audio and video, and record the AI provider in privacy.yaml." },
   "VT-DSR-001": { severity: "info", title: "No account deletion path found", why: "Users have the right to erasure. Without a deletion function the request has to be handled by hand in the database.", fix: "Add a 'delete my account' action that removes the user's data (and auth user) across tables." },
 };
 
@@ -60,7 +62,8 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const REGION = /\b(us|ap|sa|ca|me|af|il)-(east|west|north|south|central|northeast|southeast|southwest|northwest)-\d\b|\b(us|asia|southamerica|northamerica|australia)-(central|east|west|south|north)\d\b/;
   const VERCEL_REGION = /"(iad1|sfo1|cle1|pdx1|gru1|hnd1|icn1|kix1|sin1|syd1|bom1|hkg1|cpt1)"/;
   for (const x of files) {
-    if (/\.md$/.test(x.path)) continue;
+    // Development and test config (a US test server in .env.development) is not what runs for the client.
+    if (/\.md$/.test(x.path) || isDevConfig(x.path)) continue;
     x.lines.forEach((l, i) => {
       if (isComment(l)) return;
       if (REGION.test(l) && !/eu-|europe/.test(l)) out.push(f("VT-REG-001", x.path, i + 1, `Region ${l.match(REGION)[0]}`));
@@ -476,6 +479,17 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const personal = tables.some((t) => t.personal) || vendors.some((v) => v.category === "auth" || v.id === "supabase");
   const DELETE = /deleteUser|delete_user|deleteAccount|delete_account|delete-account|removeAccount|auth\.admin\.deleteUser|slet[\w-]*konto|sletKonto|deleteMe/i;
   if (personal && !code.some((x) => DELETE.test(x.text))) out.push(f("VT-DSR-001", "", 0, "No function found that deletes a user and their data"));
+  // VT-DSR-003: the deletion exists – does it reach the vendors that keep a copy of the person?
+  const erasure = erasureMap(files, vendors);
+  const missed = erasure.filter((e) => !e.reached);
+  if (erasure.length && erasure.deletePath && missed.length)
+    out.push(f("VT-DSR-003", erasure.deletePath.file, erasure.deletePath.line, `Not deleted at: ${missed.map((e) => `${e.name} (${e.keeps})`).join(", ")}`));
+
+  // VT-AIACT-001: generative AI in the product (AI Act art. 50 transparency)
+  const ai = vendors.filter((v) => v.category === "ai");
+  const GEN = /chat\.completions|responses\.create|messages\.create|generateText|streamText|generateObject|streamObject|generateContent|textToSpeech|text_to_speech|images\.generate|createCompletion|\.generate\(\s*\{|ChatCompletion/;
+  const genAt = code.filter((x) => !isTestFile(x.path)).map((x) => ({ x, i: x.lines.findIndex((l) => GEN.test(l) && !isComment(l)) })).find((y) => y.i > -1);
+  if (ai.length && genAt) out.push(f("VT-AIACT-001", genAt.x.path, genAt.i + 1, `${ai.map((v) => v.name).join(", ")} generates content for users`));
   const EXPORT = /export_?(user|account|my|personal)?_?data|exportMyData|downloadMyData|download_my_data|data_?export|getMyData|get_my_data|takeout|gdpr_?export|portability|exportAccount/i;
   if (personal && !code.some((x) => EXPORT.test(x.text))) out.push(f("VT-DSR-002", "", 0, "No function found that gives users their data (access or export)"));
 
@@ -485,3 +499,41 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
 }
 
 export { isClientFile };
+
+/**
+ * Vendors that keep their own copy of a person (customer, contact, profile, files), and the calls that delete it.
+ * Only vendors found in the code count. `deletePath` is where the account deletion is, if there is one.
+ */
+const ERASE = {
+  stripe: ["customer", /customers\.(del|delete)\b|Customer\.delete|Customer::delete|\/v1\/customers\/[^"'`]*["'`][\s\S]{0,60}DELETE/i],
+  paypal: ["vault and payer data", /vault[\s\S]{0,40}delete|payment-tokens\/[^"'`]*["'`][\s\S]{0,60}DELETE/i],
+  resend: ["contact", /contacts\.(remove|delete)\b/, /contacts\.create|audienceId|audiences\./],
+  mailchimp: ["list member", /deleteListMember|members\/[^"'`]*["'`][\s\S]{0,80}DELETE|delete-permanent/i],
+  brevo: ["contact", /deleteContact|contacts\/[^"'`]*["'`][\s\S]{0,80}DELETE/i, /createContact|\/v3\/contacts["'`]|listIds/i],
+  klaviyo: ["profile", /deleteProfile|requestProfileDeletion|data-privacy-deletion-jobs/i],
+  mailerlite: ["subscriber", /subscribers\.(delete|forget)|subscribers\/[^"'`]*\/forget/i],
+  activecampaign: ["contact", /deleteContact|contacts\/[^"'`]*["'`][\s\S]{0,80}DELETE/i],
+  posthog: ["person and events", /persons\/[^"'`]*["'`][\s\S]{0,80}DELETE|deletePerson|delete_person/i],
+  mixpanel: ["profile and events", /gdpr\/(deletion|data-deletions)|data-deletions|people_delete|delete_user|\$delete/i],
+  segment: ["profile", /regulations|suppress_with_delete|SUPPRESS_WITH_DELETE/i],
+  hubspot: ["contact", /contacts\.(basicApi\.)?(archive|gdprDelete)|gdpr-delete/i],
+  pipedrive: ["person", /deletePerson|persons\/[^"'`]*["'`][\s\S]{0,80}DELETE/i],
+  clerk: ["user", /users\.deleteUser|clerkClient[\s\S]{0,40}deleteUser/i],
+  auth0: ["user", /users\.delete\b|management[\s\S]{0,60}deleteUser/i],
+  cloudinary: ["uploaded files", /uploader\.destroy|delete_resources|deleteResources/i],
+  uploadthing: ["uploaded files", /deleteFiles/i],
+};
+export function erasureMap(files, vendors) {
+  // Example code in files marked "veritrail-ignore-file VT-…: reason" proves nothing about the real deletion.
+  const code = files.filter((x) => CODE.test(x.path) && !isTestFile(x.path) && !/veritrail-ignore-file\s+VT-/.test(x.text.slice(0, 500)));
+  const DEL = /deleteUser|delete_user|deleteAccount|delete_account|delete-account|removeAccount|auth\.admin\.deleteUser|slet[\w-]*konto|sletKonto|deleteMe/i;
+  const at = code.map((x) => ({ x, i: x.lines.findIndex((l) => DEL.test(l) && !isComment(l)) })).find((y) => y.i > -1);
+  // Some vendors only keep a person when the code puts one there (Resend sends mail; contacts are optional).
+  const list = vendors.filter((v) => ERASE[v.id] && v.evidence.length && (!ERASE[v.id][2] || code.some((x) => ERASE[v.id][2].test(x.text)))).map((v) => {
+    const [keeps, re] = ERASE[v.id];
+    const hit = code.map((x) => ({ x, i: x.lines.findIndex((l) => re.test(l)) })).find((y) => y.i > -1) || (code.some((x) => re.test(x.text)) ? { x: code.find((x) => re.test(x.text)), i: 0 } : null);
+    return { vendor: v.id, name: v.name, keeps, reached: Boolean(hit), evidence: hit ? `${hit.x.path}:${hit.i + 1}` : null };
+  });
+  list.deletePath = at ? { file: at.x.path, line: at.i + 1 } : null;
+  return list;
+}

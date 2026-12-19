@@ -42,9 +42,12 @@ Questions a senior developer asks first – permissions, noise, determinism, sel
 - **Personal data** – fields recognised by name in English, Danish, German and French: email, phone, name, address, national ID numbers, health, IP, location, financial data.
 - **Vendors** – about 60 services (Supabase, Stripe, Vercel, OpenAI, Anthropic, Resend, Google Sheets, Google Calendar, Airtable, Sentry and more) found in manifests (`package.json`, `requirements.txt`/`pyproject.toml`, `go.mod`, `Gemfile`, `composer.json`, `pom.xml`/`build.gradle`, `.csproj`), imports, URLs, environment variable names and config files, with country and transfer basis.
 - **Risky patterns** – personal data in logs, in `localStorage`, or in URLs to third parties; secrets exposed to the browser or committed (API keys, private keys, database passwords – values are never shown); hard-coded passwords; passwords stored without hashing; tokens saved to files; calls over unencrypted `http://`; real-looking emails and phone numbers in seed data; national ID numbers in test data; non-EU cloud regions; public storage buckets; missing account deletion, data export and retention rules.
+- **Erasure** – what deleting an account reaches: per vendor that keeps a copy of the person (Stripe, mailing lists, PostHog, Clerk, uploads …), whether the code deletes it there (`erasure:` in privacy.yaml).
+- **EU AI Act** – an info flag when generative AI produces content for users (transparency under Art. 50).
+- **Dev vs. production** – `.env.development`, `.env.test` and `docker-compose.dev.yml` do not add vendors or region findings.
 - **Sensitive data** – special category data (health, religion, ethnicity, sexual orientation, political opinions, union membership, biometric and genetic data), data about children, IP addresses and precise location.
 - **Third parties** – data sent to AI providers, error trackers set to send personal data, session recording, marketing email tools, and non-EU vendors without a checked transfer basis.
-- **31 rules** – run `npx veritrail-cli rules` for the list and `npx veritrail-cli explain <rule>` for any of them.
+- **33 rules** – run `npx veritrail-cli rules` for the list and `npx veritrail-cli explain <rule>` for any of them.
 - **AI tool fingerprints** – Lovable, Bolt, Cursor, Claude Code and Copilot, written to `built_with`.
 
 Files ignored by git (`.env.local`, build output) are never read. `node_modules`, lock files and large files are skipped.

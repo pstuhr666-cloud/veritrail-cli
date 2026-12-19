@@ -99,6 +99,9 @@ export function readFiles(root, files) {
   return out;
 }
 
+/** Development and test configuration: not what runs in production for the client. */
+export const isDevConfig = (p) => /(^|\/)\.env\.(development|dev|test|testing|ci|e2e)(\.local)?$/i.test(p)
+  || /(^|\/)docker-compose\.(dev|development|test|ci|local)\.ya?ml$/i.test(p) || /(^|\/)config\/(development|test)\.[a-z]+$/i.test(p);
 export const isClientFile = (p) => /(^|\/)(app|pages|components|src\/app|src\/components|src\/pages|public)\//.test(p) && !/(^|\/)(api|server|actions?)(\/|\.)/.test(p) && !/route\.(t|j)s$/.test(p);
 // Test files in every supported language: tests/, spec/, x.test.ts, x_test.go, test_x.py, XTest.java, XTests.cs, x_spec.rb.
 export const isTestFile = (p) => /(^|\/)(__tests__|__mocks__|mocks?|tests?|fixtures?|seed|eksempler|examples?|\.storybook|stories)\//i.test(p) || /\.(test|spec|stories|story)\./.test(p) || /\.d\.(m|c)?ts$/.test(p) || /seed/i.test(p)
