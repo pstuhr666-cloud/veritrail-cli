@@ -71,12 +71,12 @@ ignore:   # human
     reason: accounts are deleted by support within 30 days
 ```
 
-Ignored findings are not counted and do not fail `--fail-on`. They are listed with `--show-ignored`. A comment without a reason ignores nothing.
+Ignored findings are not counted and do not fail `--fail-on`. They are listed with `--show-ignored`, and in SARIF they are included as suppressed results with your reason as the justification. A comment without a reason ignores nothing.
 
 ## privacy.yaml
 
 The data map as a file in your repository: processing activities, data categories, recipients and transfers.
-Lines marked `# detected` are rewritten on every scan. Lines marked `# human` – purpose, legal basis, data subjects, retention, DPA – are yours and are kept.
+Lines marked `# detected` are rewritten on every scan. Lines marked `# human` – purpose, legal basis, data subjects, retention, DPA – are yours and are kept. A rescan of unchanged code leaves the file untouched, so it gives no diff in git.
 
 **Correct a vendor** (self-hosted, EU region): add `# human` to `country`, `transfer` or `hosting`, and the rules use your value. A self-hosted Supabase (its own URL instead of `supabase.co`) and the EU regions of PostHog and Sentry are recognised from URLs in code and `.env` files.
 

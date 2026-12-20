@@ -128,3 +128,10 @@ export function buildYaml({ erasure = [], system, builtWith = [], tables, vendor
   L.push(`  findings: { ${counts} }   # detected`);
   return L.join("\n") + "\n";
 }
+
+/** True when two privacy.yaml texts differ only in when they were generated (the header date and scan.date),
+ *  so a rescan of unchanged code does not rewrite the file and gives no diff in git. */
+export function sameButDate(a, b) {
+  const strip = (t) => String(t ?? "").replace(/^(# privacy\.yaml .*?) on \d{4}-\d{2}-\d{2}\./m, "$1.").replace(/^  date: .*# detected$/m, "");
+  return a != null && strip(a) === strip(b);
+}

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { listFiles, readFiles } from "../src/files.js";
 import { RULES } from "../src/rules.js";
-import { readHuman } from "../src/privacy-yaml.js";
+import { readHuman, sameButDate } from "../src/privacy-yaml.js";
 import { VERSION, scanFiles } from "../src/scan.js";
 import { toSarif } from "../src/sarif.js";
 
@@ -30,7 +30,10 @@ const files = readFiles(root, listFiles(root));
 const yamlFile = opt("--out") ? path.resolve(opt("--out")) : path.join(root, "privacy.yaml");
 const { human, vendorIds, ignores, customVendors } = readHuman(path.join(root, "privacy.yaml"));
 const r = scanFiles(files, { name: path.basename(root), human, vendorIds, ignores, customVendors });
-if (!flag("--no-write")) writeFileSync(yamlFile, r.yaml);
+// Unchanged apart from the date: leave the file alone, so a rescan gives no diff.
+const before = existsSync(yamlFile) ? readFileSync(yamlFile, "utf8") : null;
+const unchanged = sameButDate(before, r.yaml);
+if (!flag("--no-write") && !unchanged) writeFileSync(yamlFile, r.yaml);
 // SARIF for GitHub code scanning and other CI tools: to a file, or to stdout with "--sarif -".
 if (flag("--sarif")) {
   const target = opt("--sarif", "veritrail.sarif");
@@ -58,7 +61,7 @@ else if (flag("--json")) {
   if (r.builtWith.length) console.log(`\n${c("1", "Built with")}  ${r.builtWith.join(", ")}`);
   console.log(`${r.builtWith.length ? "" : "\n"}${c("1", "Data map")}  ${r.activities} processing activities · ${r.vendors.length} vendors (${r.vendors.map((v) => v.name).join(", ") || "none"})`);
   console.log(`${c("1", "Findings")}  ${c("31", r.counts.risk + " risk")} · ${c("33", r.counts.warn + " warn")} · ${c("36", r.counts.info + " info")}`);
-  console.log(flag("--no-write") ? "" : `${c("32", "✓")} wrote ${path.relative(process.cwd(), yamlFile)}`);
+  console.log(flag("--no-write") ? "" : `${c("32", "✓")} ${unchanged ? "privacy.yaml unchanged" : "wrote " + path.relative(process.cwd(), yamlFile)}`);
   console.log(c("2", `Run "npx veritrail-cli explain <rule>" for why and how to fix. ${((Date.now() - started) / 1000).toFixed(1)}s`));
 }
 const order = { risk: 0, warn: 1, info: 2 };
