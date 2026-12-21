@@ -1,5 +1,5 @@
 name: Veritrail GDPR scan
-description: "Find personal data flows, risky patterns and non-EU vendors in your code. Findings in the Security tab; optional upload to Veritrail."
+description: "Find personal data flows, risky patterns and non-EU vendors in your code. Findings in the Security tab."
 author: Veritrail
 branding:
   icon: shield
