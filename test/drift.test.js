@@ -69,3 +69,41 @@ test("SARIF and the exit code agree, and decisions are suppressed with their rea
   assert.ok(sup.every((x) => x.suppressions[0].justification.length > 0));
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("human values whose table or vendor is gone are kept as comments and come back with the entry", () => {
+  const dir = fixture();
+  run(dir);
+  const file = path.join(dir, "privacy.yaml");
+  let y = readFileSync(file, "utf8").replace(/purpose: "TODO: why is this data processed\?"   # human/, 'purpose: "Bookings"   # human');
+  const i = y.indexOf("id: resend"), j = y.indexOf('dpa: "TODO', i);
+  y = y.slice(0, j) + "dpa: yes   # human" + y.slice(y.indexOf("\n", j));
+  writeFileSync(file, y);
+  const sql = path.join(dir, "supabase/migrations/001.sql");
+  writeFileSync(sql, readFileSync(sql, "utf8").replaceAll("bookings", "appointments"));
+  writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "drift", dependencies: { "@supabase/supabase-js": "2" } }));
+  rmSync(path.join(dir, "src/mail.ts"));
+  run(dir); run(dir);
+  const gone = readFileSync(file, "utf8");
+  assert.match(gone, /^#   processing:bookings\.purpose: "Bookings"$/m);
+  assert.match(gone, /^#   vendors:resend\.dpa: yes$/m);
+  writeFileSync(sql, readFileSync(sql, "utf8").replaceAll("appointments", "bookings"));
+  run(dir);
+  const back = readFileSync(file, "utf8");
+  assert.match(back, /purpose: "Bookings"   # human/);
+  assert.doesNotMatch(back, /^#   processing:bookings/m);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("evidence prefers code over env examples, RLS says where, and an unknown region says so", () => {
+  const dir = fixture();
+  writeFileSync(path.join(dir, ".env.sample"), "SUPABASE_URL=\nPOSTHOG_KEY=\n");
+  writeFileSync(path.join(dir, "src/db.ts"), "import { createClient } from \"@supabase/supabase-js\";\nexport const db = createClient(process.env.SUPABASE_URL!, \"k\");\n");
+  run(dir);
+  const y = readFileSync(path.join(dir, "privacy.yaml"), "utf8");
+  const block = (id) => y.slice(y.indexOf(`- id: ${id}\n`), y.indexOf("\n  - id:", y.indexOf(`- id: ${id}\n`) + 1));
+  assert.match(block("supabase"), /evidence: (src\/db\.ts|package\.json):\d+   # detected – (import|package)/);
+  assert.match(block("supabase"), /country: unknown   # detected/);
+  assert.match(y, /access_control: "row level security \(supabase\/migrations\/001\.sql:2\)"/);
+  assert.match(y, /scanner: "veritrail \d+\.\d+\.\d+"   # detected\n  rules: \d+/);
+  rmSync(dir, { recursive: true, force: true });
+});

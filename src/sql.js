@@ -7,7 +7,7 @@ const ident = (s) => s.replace(/["`]/g, "").split(".").pop().toLowerCase();
 
 export function parseSql(files) {
   const tables = new Map();
-  const rls = new Set();
+  const rls = new Map(); // table → "file:line" of the statement that turns RLS on
   const deletes = [];
   const openRead = new Set();
   const publicBuckets = [];
@@ -26,7 +26,7 @@ export function parseSql(files) {
       const schema = (m[1].includes(".") ? m[1].split(".")[0] : "public").replace(/"/g, "").toLowerCase();
       tables.set(name, { name, schema, columns, file: f.path, line });
     }
-    for (const r of t.matchAll(/alter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?([\w."]+)\s+enable\s+row\s+level\s+security/gi)) rls.add(ident(r[1]));
+    for (const r of t.matchAll(/alter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?([\w."]+)\s+enable\s+row\s+level\s+security/gi)) if (!rls.has(ident(r[1]))) rls.set(ident(r[1]), `${f.path}:${t.slice(0, r.index).split("\n").length}`);
     for (const d of t.matchAll(/delete\s+from\s+([\w."]+)/gi)) deletes.push(ident(d[1]));
     for (const p of t.matchAll(/create\s+policy\s+[^;]*?\s+on\s+([\w."]+)\s+(?:as\s+\w+\s+)?(?:for\s+(select|all)\s+)?(?:to\s+[\w,\s]+?\s+)?using\s*\(\s*true\s*\)/gi)) openRead.add(ident(p[1]));
     for (const b of t.matchAll(/insert\s+into\s+storage\.buckets\s*\([^)]*\)\s*values\s*\(\s*'([\w-]+)'\s*,\s*'[\w-]+'\s*,\s*true/gi)) publicBuckets.push({ bucket: b[1], file: f.path, line: t.slice(0, b.index).split("\n").length });
@@ -59,7 +59,7 @@ export function parseSql(files) {
     if (!personTable && fields.every((x) => x.pii.category === "name")) fields = [];
     const financial = /^(.*_)?(transactions?|payments?|posteringer|bank_?lines?|statements?)$/.test(tb.name);
     if (financial && !fields.length) fields = [{ column: "(transaction lines)", pii: { category: "financial_records", special: false } }];
-    out.push({ ...tb, openRead: false, rls: rls.has(tb.name), personal: fields.length > 0 || personTable, fields,
+    out.push({ ...tb, openRead: false, rls: rls.has(tb.name), rlsSource: rls.get(tb.name) ?? null, personal: fields.length > 0 || personTable, fields,
       retentionJob: deletes.includes(tb.name + "#cron"), deletedSomewhere: deletes.includes(tb.name) });
   }
   for (const t of out) t.openRead = openRead.has(t.name);

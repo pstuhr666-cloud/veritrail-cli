@@ -128,7 +128,7 @@ export function detectVendors(files, extra = []) {
   const hit = (v, file, line, how) => {
     if (!found.has(v.id)) found.set(v.id, { ...v, evidence: [] });
     const e = found.get(v.id).evidence;
-    if (e.length < 5 && !e.some((x) => x.file === file)) e.push({ file, line, how });
+    if (e.length < 25 && !e.some((x) => x.file === file)) e.push({ file, line, how });
   };
   for (const f of files) {
     const base = f.path.split("/").pop();
@@ -167,6 +167,7 @@ export function detectVendors(files, extra = []) {
   // The general Google APIs entry only when no specific Google API was recognised.
   if (found.has("google-apis") && ["google-calendar", "google-drive", "gmail", "google-sheets"].some((id) => found.has(id))) found.delete("google-apis");
   const list = [...found.values()];
+  for (const v of list) v.evidence = v.evidence.map((x, i) => [x, i]).sort((a, b) => evidenceRank(a[0]) - evidenceRank(b[0]) || a[1] - b[1]).map(([x]) => x).slice(0, 5);
   for (const v of list) { const h = hostingOf(v.id, files); if (h) Object.assign(v, h); }
   return list;
 }
@@ -180,6 +181,17 @@ const HOSTING = {
   posthog: { cloud: /posthog\.com\b/, eu: /(^|\.)eu(\.i)?\.posthog\.com\b/, url: /(api_host\s*[:=]\s*["'`]|POSTHOG_HOST\s*=\s*)(https?:\/\/[^"'`\s]+)/ },
   sentry: { cloud: /\.sentry\.io\b/, eu: /\.de\.sentry\.io\b/, url: /(dsn\s*[:=]\s*["'`]|SENTRY_DSN\s*=\s*)(https?:\/\/[^"'`\s]+)/ },
 };
+/** Strength of one piece of evidence, lower is stronger: code that calls the vendor, then the dependency, then config and URLs,
+ *  then env files – and env example files last, since they only show a variable someone might set. */
+export const isEnvExample = (file) => /(^|\/)\.env\.(sample|example|template|dist|defaults?)$|(^|\/)\.env-(sample|example)$/i.test(file);
+export function evidenceRank(e) {
+  const how = String(e.how ?? "");
+  if (how.startsWith("import") || how === "API call") return 0;
+  if (how.startsWith("package")) return 1;
+  if (how.startsWith("config file") || how.startsWith("URL")) return 2;
+  return isEnvExample(e.file) ? 4 : 3;
+}
+
 export function hostingOf(id, files) {
   const spec = HOSTING[id];
   if (!spec) return null;

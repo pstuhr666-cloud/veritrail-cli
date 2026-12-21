@@ -1,10 +1,13 @@
 import { parseIgnores } from "./suppress.js";
 import { existsSync, readFileSync } from "node:fs";
 import { SPECIAL, isPersonObject } from "./pii.js";
+import { RULES } from "./rules.js";
+import { isEnvExample } from "./vendors.js";
 const isPersonName = (n) => isPersonObject(n) || /(booking|appointment|reservation|patient|customer|client|lead|order|applicant|member|user|profile)s?$/i.test(n);
 
 // privacy.yaml: the data map as code. Detected fields are rewritten on every scan;
-// fields marked "# human" are kept from the existing file.
+// fields marked "# human" are kept from the existing file. A human value whose table or vendor is gone is kept too,
+// as a comment under "kept:", so it is never lost without anyone seeing it – and comes back if the entry does.
 
 const q = (s) => (/^[\w./@:+-]+$/.test(String(s)) ? String(s) : JSON.stringify(String(s)));
 const list = (a) => `[${a.map(q).join(", ")}]`;
@@ -16,7 +19,10 @@ export function parseHuman(text) {
   // Vendors the team defined itself (custom: true): every field of the entry, so the entry is kept as written.
   const blocks = new Map();
   let section = "", id = "top";
+  const kept = new Map();
   for (const raw of String(text).split(/\r?\n/)) {
+    const old = raw.match(/^#\s+((?:processing|vendors):[\w.-]+\.\w+|controller\.\w+):\s*(.*?)\s*$/);
+    if (old) { kept.set(old[1], old[2]); continue; }
     const top = raw.match(/^(\w+):/);
     if (top) { section = top[1]; id = section; }
     const item = raw.match(/^\s*-\s*id:\s*(\S+)/);
@@ -30,6 +36,7 @@ export function parseHuman(text) {
     id: vid, name: b.name || vid, country: b.country || "unknown", transfer: b.transfer || "check", category: b.purpose || "custom",
     packages: listOf(b.packages), urls: listOf(b.urls), custom: true, fields: b,
   }));
+  for (const [k, v] of kept) if (!human.has(k)) human.set(k, v);
   return { human, vendorIds, ignores, customVendors };
 }
 
@@ -43,8 +50,13 @@ export function readHuman(file) {
   return parseHuman(readFileSync(file, "utf8"));
 }
 
+/** "US (EU region selectable)", "US (EU regions available)" …: the vendor offers an EU region, but which one a project uses
+ *  is not in the code. Returns the vendor's home country, or null when the catalogue value is already plain. */
+const choosableRegion = (country) => (String(country).match(/^([A-Z]{2}) \(EU (?:region|regions|data centre) (?:selectable|available)\)$/) || [])[1] ?? null;
+
 export function buildYaml({ erasure = [], system, builtWith = [], tables, vendors, uploads = [], accounts, findings, version, human, ignores = [] }) {
-  const h = (key, fallback) => human.get(key) ?? fallback;
+  const used = new Set();
+  const h = (key, fallback) => { used.add(key); return human.get(key) ?? fallback; };
   const store = vendors.some((v) => v.id === "supabase") ? "supabase" : vendors.some((v) => v.id === "firebase") ? "firebase" : "database";
   const counts = ["risk", "warn", "info"].map((s) => `${s}: ${findings.filter((x) => x.severity === s).length}`).join(", ");
   const L = [];
@@ -58,14 +70,14 @@ export function buildYaml({ erasure = [], system, builtWith = [], tables, vendor
   L.push(`  contact: ${h("controller.contact", '"TODO: privacy contact email"')}   # human`);
   L.push(`processing:`);
   const acts = [];
-  if (accounts) acts.push({ id: "user_accounts", data: ["email"], special: [], store: `${store}/auth`, rls: true, retention: null, source: accounts });
+  if (accounts) acts.push({ id: "user_accounts", data: ["email"], special: [], store: `${store}/auth`, rls: "auth", retention: null, source: accounts });
   for (const t of tables.filter((t) => t.personal && t.schema === "public")) {
     acts.push({ id: t.name, data: t.fields.map((x) => x.column), categories: [...new Set(t.fields.map((x) => x.pii.category))],
       special: [...new Set(t.fields.filter((x) => SPECIAL.has(x.pii.category)).map((x) => x.pii.category))],
-      store, rls: t.rls, retention: t.retentionJob ? "scheduled deletion job" : null, source: `${t.file}:${t.line}` });
+      store, rls: t.rls ? (t.rlsSource || true) : false, openRead: t.openRead, retention: t.retentionJob ? "scheduled deletion job" : null, source: `${t.file}:${t.line}` });
   }
   for (const name of tables.codeTables || []) if (isPersonName(name)) acts.push({ id: name, data: ["(see table in the database – no migrations in repo)"], special: [], store, rls: null, retention: null, source: "code" });
-  for (const u of uploads) acts.push({ id: `uploads_${u.bucket}`, data: ["uploaded files"], special: [], store: `${store}/storage:${u.bucket}`, rls: true,
+  for (const u of uploads) acts.push({ id: `uploads_${u.bucket}`, data: ["uploaded files"], special: [], store: `${store}/storage:${u.bucket}`, rls: "storage",
     retention: u.removed ? "files are deleted by the app (check the period)" : null, source: u.source });
   if (!acts.length) L.push(`  []   # detected: no personal data stores found`);
   for (const a of acts) {
@@ -77,7 +89,7 @@ export function buildYaml({ erasure = [], system, builtWith = [], tables, vendor
     L.push(`    purpose: ${h(`${k}.purpose`, '"TODO: why is this data processed?"')}   # human`);
     L.push(`    legal_basis: ${h(`${k}.legal_basis`, '"TODO: e.g. art6_1b (contract)"')}   # human`);
     L.push(`    store: ${a.store}   # detected`);
-    L.push(`    access_control: ${a.rls === null ? "unknown – no migrations, see VT-RLS-002" : a.rls ? "row level security" : "NONE – see VT-RLS-001"}   # detected`);
+    L.push(`    access_control: ${accessControl(a, store)}   # detected`);
     L.push(`    retention: ${h(`${k}.retention`, a.retention ? q(a.retention) : '"TODO: none detected – see VT-RET-001"')}   # human`);
     L.push(`    source: ${q(a.source)}   # detected`);
   }
@@ -85,7 +97,9 @@ export function buildYaml({ erasure = [], system, builtWith = [], tables, vendor
   if (!vendors.length) L.push(`  []   # detected`);
   for (const v of vendors) {
     L.push(`  - id: ${v.id}`);
+    for (const k of ["country", "transfer", "hosting", "dpa"]) used.add(`vendors:${v.id}.${k}`);
     if (v.custom) {
+      for (const k of human.keys()) if (k.startsWith(`vendors:${v.id}.`)) used.add(k);
       // Defined by the team: written back as it was, with the evidence the scan found.
       L.push(`    custom: true   # human`);
       for (const k of ["name", "purpose", "country", "transfer", "hosting", "dpa", "packages", "urls"]) if (v.fields[k] !== undefined) L.push(`    ${k}: ${/^\[/.test(v.fields[k]) ? v.fields[k] : q(v.fields[k])}   # human`);
@@ -96,12 +110,16 @@ export function buildYaml({ erasure = [], system, builtWith = [], tables, vendor
     L.push(`    name: ${q(v.name)}   # detected`);
     L.push(`    purpose: ${v.category}   # detected`);
     // Country, transfer and hosting can be corrected by people (a self-hosted or EU instance): add "# human".
-    L.push(own("country") ? `    country: ${own("country")}   # human` : `    country: ${q(v.country)}   # detected`);
+    const home = !v.hosting && choosableRegion(v.country);
+    L.push(own("country") ? `    country: ${own("country")}   # human`
+      : home ? `    country: unknown   # detected – ${home} company with an EU region; the region is not in the code – set it here as a human value`
+      : `    country: ${q(v.country)}   # detected`);
     L.push(own("transfer") ? `    transfer: ${own("transfer")}   # human` : `    transfer: ${v.transfer === "check" ? '"check: verify DPF certification or sign SCCs"' : v.transfer}   # detected`);
     if (own("hosting")) L.push(`    hosting: ${own("hosting")}   # human`);
     else if (v.hosting) L.push(`    hosting: ${q(v.hosting)}   # detected`);
     L.push(`    dpa: ${h(`vendors:${v.id}.dpa`, '"TODO: yes/no – data processing agreement in place?"')}   # human`);
-    L.push(`    evidence: ${q(`${v.evidence[0].file}:${v.evidence[0].line}`)}   # detected`);
+    const ev = v.evidence[0];
+    L.push(`    evidence: ${q(`${ev.file}:${ev.line}`)}   # detected${isEnvExample(ev.file) ? " – only an env example file, no code that calls it" : ev.how ? ` – ${ev.how}` : ""}`);
   }
   // Right to erasure: does deleting an account reach the vendors that keep a copy?
   if (erasure.length) {
@@ -125,8 +143,26 @@ export function buildYaml({ erasure = [], system, builtWith = [], tables, vendor
   }
   L.push(`scan:`);
   L.push(`  date: ${new Date().toISOString()}   # detected`);
+  L.push(`  scanner: ${q(`veritrail ${version}`)}   # detected`);
+  L.push(`  rules: ${Object.keys(RULES).length}   # detected`);
   L.push(`  findings: { ${counts} }   # detected`);
+  // Human values whose table or vendor is no longer found: kept as comments so nothing is lost silently.
+  const orphans = [...human].filter(([k]) => !used.has(k) && /^(processing|vendors):|^controller\./.test(k));
+  if (orphans.length) {
+    L.push(`# kept: human values from earlier scans whose table or vendor is no longer found. Move them to the right entry, or delete them.`);
+    for (const [k, v] of orphans) L.push(`#   ${k}: ${v}`);
+  }
   return L.join("\n") + "\n";
+}
+
+/** How access to one store is controlled, as far as the code shows – and where. */
+function accessControl(a, store) {
+  if (a.rls === "auth") return store === "supabase" ? "managed by Supabase Auth" : store === "firebase" ? "managed by Firebase Auth" : "managed by the auth provider – check";
+  if (a.rls === "storage") return "storage policies – check in the dashboard";
+  if (a.rls === null) return "unknown – no migrations, see VT-RLS-002";
+  if (!a.rls) return "NONE – see VT-RLS-001";
+  const where = typeof a.rls === "string" ? ` (${a.rls})` : "";
+  return a.openRead ? q(`row level security${where}, but a policy lets anyone read – see VT-RLS-003`) : q(`row level security${where}`);
 }
 
 /** True when two privacy.yaml texts differ only in when they were generated (the header date and scan.date),
