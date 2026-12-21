@@ -110,7 +110,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pstuhr666-cloud/veritrail-cli@v0.9.0
+      - uses: pstuhr666-cloud/veritrail-cli@v0.10.0
         with:
           fail-on: risk            # risk, warn or never
           # project: my-app        # optional: upload to Veritrail (see below)
@@ -120,7 +120,7 @@ jobs:
 Ready-made pipelines for other CIs are in [`ci/`](ci/): [GitLab](ci/gitlab-ci.yml), [Bitbucket Pipelines](ci/bitbucket-pipelines.yml), [Azure Pipelines](ci/azure-pipelines.yml), [Jenkins](ci/Jenkinsfile) and the [GitHub workflow](ci/github-actions.yml). Each scans every pipeline and uploads only from the default branch. In any other CI:
 
 ```bash
-npx --yes veritrail-cli@0.9 scan --no-write --fail-on risk --sarif veritrail.sarif
+npx --yes veritrail-cli@0.10 scan --no-write --fail-on risk --sarif veritrail.sarif
 ```
 
 Exit codes: `0` nothing at or above `--fail-on`, `1` findings, `2` unknown command or rule, `3` the upload failed.
