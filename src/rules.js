@@ -41,6 +41,7 @@ export const RULES = {
 
 const isComment = (l) => /^\s*(\/\/|\*|\/\*|#|<!--|--)/.test(l);
 const SECRET_KEY = /(SECRET|PRIVATE|SERVICE_ROLE|PASSWORD|PASSWD|TOKEN|API_KEY|_KEY)\b/;
+const ENV_PLACEHOLDER = /^(your|my)[_-]?|^<.*>$|^\[.*\]$|x{4,}|\.\.\.|example|placeholder|changeme|change[_-]?me|dummy|fake|sample|redacted|todo|replace|insert|^\*+$|^(secret|password|token|key|test)$/i;
 const PUBLIC_KEY = /^(NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)|PUBLISHABLE|ANON_KEY|_URL$|PROJECT_ID/;
 const f = (rule, file, line, detail) => ({ rule, severity: RULES[rule].severity, title: RULES[rule].title, file, line, detail });
 const CODE = /\.(m?[jt]sx?|cjs|vue|svelte|astro|py|rb|php|go|java|kt|scala|cs)$/;
@@ -52,6 +53,56 @@ const best = (v) => v.evidence.find((e) => !/(^|\/)\.env/.test(e.file)) || v.evi
 /** Where the vendor is used in code (an import or a call), else where it is declared. */
 const inCode = (v) => v.evidence.find((e) => CODE.test(e.file) && !/(^|\/)\.env/.test(e.file)) || best(v);
 const where = (v) => (/^[A-Z]{2}$|^EU|^US/.test(v.country) ? `${v.name} (${v.country})` : v.name);
+/**
+ * The code without its comments and string text, so words in prompts, docs and messages do not count as data.
+ * Values interpolated into template strings (`${user.email}`, f"{user.email}") are kept.
+ */
+export function codeOnly(src) {
+  let out = "", i = 0;
+  const n = src.length;
+  const keepInterp = (body, open) => { const re = open === "`" ? /\$\{([^}]*)\}/g : /\{([^{}]*)\}/g; return " " + [...body.matchAll(re)].map((m) => m[1]).join(" ") + " "; };
+  while (i < n) {
+    const c = src[i], two = src.slice(i, i + 2), three = src.slice(i, i + 3);
+    if (two === "//" && (i === 0 || /[\s;{}(),=]/.test(src[i - 1]))) { while (i < n && src[i] !== "\n") i++; continue; }
+    if (two === "/*") { const e = src.indexOf("*/", i + 2); i = e < 0 ? n : e + 2; out += " "; continue; }
+    if (c === "#" && (i === 0 || src[i - 1] === "\n" || /\s/.test(src[i - 1])) && !/^#(include|define|if|region|!\/)/.test(src.slice(i, i + 9))) { while (i < n && src[i] !== "\n") i++; continue; }
+    if (three === '"""' || three === "'''") {
+      const e = src.indexOf(three, i + 3); const body = src.slice(i + 3, e < 0 ? n : e);
+      const f = /[fF]$/.test(out); out += f ? keepInterp(body, "{") : " "; i = e < 0 ? n : e + 3; continue;
+    }
+    if (c === "`" || c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < n && src[j] !== c) { if (src[j] === "\\") j++; else if (c !== "`" && src[j] === "\n") break; j++; }
+      const body = src.slice(i + 1, j);
+      out += c === "`" ? keepInterp(body, "`") : /[fF]$/.test(out) ? keepInterp(body, "{") : " ";
+      i = j + 1; continue;
+    }
+    out += c; i++;
+  }
+  return out;
+}
+/**
+ * Does this code handle data about people? Looks at identifiers only – string and comment text is dropped (a prompt that
+ * says "user-friendly" is not user data), but values interpolated into templates (${user.email}) count.
+ */
+const STRONG_PII = new Set(["email", "phone", "national_id", "health", "address", "birth_date", "financial"]);
+export const handlesPeople = (text) => Boolean(personHint(text));
+export function personHint(text) {
+  const t = codeOnly(String(text));
+  if (/\b(req|request)\.(body|json\(\)|formData\(\))|\bformData\b|\bawait\s+(req|request)\.json\(/.test(t)) return "request data";
+  for (const m of t.matchAll(/[A-Za-z_$][\w$]*/g)) {
+    const id = m[0], sn = snakeCase(id);
+    // Used as code, not a word in leftover prose: user.email, user?.id, users[0], (user), user = …, { user }.
+    const asCode = /^\s*(\??\.[A-Za-z_$]|\[|\)|,|:(?!:)|=(?!=)|;|\}|$)/m.test(t.slice(m.index + id.length, m.index + id.length + 3));
+    // "client" is far more often an API client, "candidates" and "leads" more often values than people.
+    if (asCode && isPersonObject(sn) && !/^(clients?|candidates?|leads?)$/.test(sn)) return id;
+    const pii = classifyField(sn);
+    // Address words only as whole parts ("zip_code", not "zipf_frequency").
+    if (pii?.category === "address" && !sn.split("_").some((w) => /^(address|adresse|street|postcode|zip|zipcode|postal|anschrift)$/.test(w))) continue;
+    if (pii && (STRONG_PII.has(pii.category) || (pii.category === "name" && sn !== "name"))) return id;
+  }
+  return null;
+}
 const CHILD_WORDS = /\b(child(ren)?|kids?|pupils?|students?|minors?|b[øo]rn|barn|elev(er)?|kinder|schüler|enfants?|élèves?)\b/i;
 
 export function runRules({ files, tables, vendors, existingVendorIds }) {
@@ -64,23 +115,40 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   for (const x of files) {
     // Development and test config (a US test server in .env.development) is not what runs for the client.
     if (/\.md$/.test(x.path) || isDevConfig(x.path)) continue;
+    // One finding per file: the same region repeated in a variable and a URL is one decision.
+    let hit = null;
     x.lines.forEach((l, i) => {
-      if (isComment(l)) return;
-      if (REGION.test(l) && !/eu-|europe/.test(l)) out.push(f("VT-REG-001", x.path, i + 1, `Region ${l.match(REGION)[0]}`));
-      if (x.path.endsWith("vercel.json") && /regions/.test(x.text) && VERCEL_REGION.test(l)) out.push(f("VT-REG-001", x.path, i + 1, `Vercel function region ${l.match(VERCEL_REGION)[1]} (USA/Asia)`));
+      if (hit || isComment(l)) return;
+      if (REGION.test(l) && !/eu-|europe/.test(l)) hit = f("VT-REG-001", x.path, i + 1, `Region ${l.match(REGION)[0]}`);
+      else if (x.path.endsWith("vercel.json") && /regions/.test(x.text) && VERCEL_REGION.test(l)) hit = f("VT-REG-001", x.path, i + 1, `Vercel function region ${l.match(VERCEL_REGION)[1]} (USA/Asia)`);
     });
+    // In code that never touches people (a video renderer, a build script) the region matters less: info, not a warning.
+    if (hit && CODE.test(x.path) && !handlesPeople(x.text)) { hit.severity = "info"; hit.detail += " – no personal data seen in this file"; }
+    if (hit) out.push(hit);
   }
 
   // VT-SHEET-001
-  for (const v of vendors.filter((v) => v.category === "spreadsheet")) out.push(f("VT-SHEET-001", v.evidence[0].file, v.evidence[0].line, `${v.name} (${v.evidence[0].how})`));
+  for (const v of vendors.filter((v) => v.category === "spreadsheet")) {
+    // Only when the code that writes to the sheet handles people; a demo that appends "Some value" is not a finding.
+    const inFiles = v.evidence.filter((e) => CODE.test(e.file) && !/(^|\/)\.env/.test(e.file));
+    const withPeople = inFiles.find((e) => handlesPeople(files.find((x) => x.path === e.file)?.text ?? ""));
+    if (inFiles.length && !withPeople) continue;
+    const e = withPeople ?? v.evidence[0];
+    const finding = f("VT-SHEET-001", e.file, e.line, `${v.name} (${e.how})${withPeople ? "" : " – check what is stored there"}`);
+    if (!withPeople) finding.severity = "warn";
+    out.push(finding);
+  }
 
   // VT-LOC-001: precise location read in code (browser, React Native/Expo, mobile)
   const GEO = /\b(navigator\.geolocation\.(getCurrentPosition|watchPosition)|Location\.getCurrentPositionAsync|expo-location|react-native-geolocation|Geolocation\.getCurrentPosition|CLLocationManager|FusedLocationProviderClient|requestLocationUpdates)/;
+  // One finding per project, pointing at the first place and listing the others.
+  const geo = [];
   for (const x of code) {
     if (isTestFile(x.path)) continue;
     const i = x.lines.findIndex((l) => !isComment(l) && GEO.test(l));
-    if (i >= 0) out.push(f("VT-LOC-001", x.path, i + 1, `${x.lines[i].trim().slice(0, 80)}`));
+    if (i >= 0) geo.push({ file: x.path, line: i + 1, text: x.lines[i].trim().slice(0, 80) });
   }
+  if (geo.length) out.push({ ...f("VT-LOC-001", geo[0].file, geo[0].line, geo.length === 1 ? geo[0].text : `${geo[0].text} – and ${geo.length - 1} more file${geo.length > 2 ? "s" : ""}`), places: geo.map((g) => `${g.file}:${g.line}`) });
 
   // VT-HTTP-001: calls to http:// endpoints outside the developer's own machine
   const LOCAL = /^http:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|host\.docker\.internal|[\w-]+\.(local|localhost|test|internal|example)\b|[\w-]+:\d|[\w-]+\/|[\w-]+$)/i;
@@ -166,7 +234,12 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
     const cats = [...new Set(t.fields.map((x) => x.pii.category))].join(", ") || "person records";
     // RLS only matters when the browser can reach the database directly (Supabase).
     if (!t.rls && !t.orm && usesSupabase && /supabase|migrations/.test(t.file)) out.push(f("VT-RLS-001", t.file, t.line, `Table ${t.name} (${cats})`));
-    if (!t.retentionJob && !hasCron) out.push(f("VT-RET-001", t.file, t.line, `Table ${t.name} (${cats})`));
+    if (!t.retentionJob && !hasCron) {
+      // Rows tied to the account with on delete cascade go when the account goes: that is a deletion rule, if not a time limit.
+      const finding = f("VT-RET-001", t.file, t.line, `Table ${t.name} (${cats})${t.cascadeUser ? " – deleted with the account (on delete cascade); consider a limit for inactive accounts" : ""}`);
+      if (t.cascadeUser) finding.severity = "info";
+      out.push(finding);
+    }
   }
 
   // VT-LOG-001: logging calls with personal data
@@ -181,6 +254,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
     if (isTestFile(x.path)) continue;
     const formContext = /req(uest)?\.body|formData|\.json\(\)|email/i.test(x.text);
     const cliOutput = CLI_PATH.test(x.path) || CLI_LIB.test(x.text);
+    const bodyFromRequest = /\b(const|let|var)\s+body\s*=\s*(await\s+)?(req|request|c\.req|ctx\.request|event)\b(?!\w)|\{[^}]*\bbody\b[^}]*\}\s*=\s*(req|request|ctx\.request|event)\b|\bbody\s*=\s*(await\s+)?readBody\(/.test(x.text);
     const hits = [];
     x.lines.forEach((l, i) => {
       if (isComment(l)) return;
@@ -194,7 +268,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
       // Values interpolated into the message: \`${user.email}\`, f"{user.email}", $"{user.Email}", "#{user.email}".
       const inside = [...raw.matchAll(/[$#]?\{\s*([A-Za-z_][\w.]*)\s*\}/g)].map((x) => x[1]);
       // Strings out, and counts: len(users), count($rows), users.length say how many, not who.
-      const args = raw.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "").replace(/\b(len|count|cap|size|sizeof)\s*\([^()]*\)/gi, "").replace(/[\w.]+\.(length|size|count)\b(\(\))?/g, "");
+      const args = raw.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "").replace(/([{,]\s*)[A-Za-z_$][\w$]*\s*:(?!:)/g, "$1").replace(/\b(len|count|cap|size|sizeof)\s*\([^()]*\)/gi, "").replace(/[\w.]+\.(length|size|count)\b(\(\))?/g, "");
       // Java/Kotlin getters read as fields: patient.getDiagnosis() → patient.diagnosis
       const getters = [...raw.matchAll(/\b([a-z_]\w*)\.(?:get|is)([A-Z]\w*)\(\)/g)].map((x) => `${x[1]}.${x[2][0].toLowerCase()}${x[2].slice(1)}`);
       const ids = [...(args.match(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g) || []), ...inside, ...getters];
@@ -207,7 +281,8 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
         if (id === "name" && !formContext) continue;
         const obj = parts.length === 1 && isPersonObject(snakeCase(id));
         const pii = obj ? null : classifyField(last);
-        const body = /^(req|request)\.body$|^formData$|^body$/.test(id);
+        // A variable called body is only the request's body when it was read from the request (not a response or an email body).
+        const body = /^(req|request)\.body$|^formData$/.test(id) || (id === "body" && bodyFromRequest);
         if ((pii && pii.category !== "credentials") || obj || body) {
           hits.push({ line: i + 1, call, id, what: pii ? pii.category : obj ? "whole person object" : "raw request body" });
           break;
@@ -280,7 +355,8 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
       if (jwt) { try { const payload = Buffer.from(jwt[1], "base64").toString(); if (/service_role/.test(payload) && !/supabase-demo/.test(payload)) out.push(f(inTest ? "VT-SEC-002" : "VT-SEC-001", x.path, i + 1, "Supabase service_role key in the code (value hidden)")); } catch { /* not a JWT */ } }
     });
     if (/^\.env(\.(local|production|development))?$/.test(base)) {
-      const secrets = x.lines.map((l) => l.match(/^\s*([A-Z0-9_]+)\s*=\s*\S{6,}/)).filter((m) => m && SECRET_KEY.test(m[1]) && !PUBLIC_KEY.test(m[1])).map((m) => m[1]);
+      // Template values ("yourprivatekey", "<key>", "xxxx", "changeme") are not secrets.
+      const secrets = x.lines.map((l) => l.match(/^\s*([A-Z0-9_]+)\s*=\s*["']?(\S{6,}?)["']?\s*$/)).filter((m) => m && SECRET_KEY.test(m[1]) && !PUBLIC_KEY.test(m[1]) && !ENV_PLACEHOLDER.test(m[2])).map((m) => m[1]);
       if (secrets.length) out.push(f("VT-SEC-001", x.path, 1, `${base} is committed with secret values: ${secrets.slice(0, 4).join(", ")} (values hidden)`));
     }
   }
@@ -359,7 +435,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   }
 
   // VT-PII-001: real-looking emails and phone numbers in test, seed and data files
-  const FAKE_DOMAIN = /@([\w-]+\.)*(example(\.\w+)?|test|invalid|localhost|local|internal|email\.com|domain\.com|company\.com|acme\.\w+|foo\.\w+|bar\.\w+|mailinator\.com|users\.noreply\.github\.com|privaterelay\.appleid\.com|[a-z]\.[a-z]{2,3})$/i;
+  const FAKE_DOMAIN = /@([\w-]+\.)*(example(\.\w+)?|test|invalid|localhost|local|internal|email\.com|domain\.com|company\.com|acme\.\w+|foo\.\w+|bar\.\w+|mailinator\.com|(test|testing|demo|fake|dummy|sample|seed)\.[a-z]{2,3}|users\.noreply\.github\.com|privaterelay\.appleid\.com|[a-z]\.[a-z]{2,3})$/i;
   // Seed data, fixtures and data files – not unit tests, which use made-up addresses on purpose.
   const DATA_FILE = /(^|\/)(seeds?|fixtures?|mocks?|data|sample[-_]?data)\/|seed|fixture|mock[-_]?data|\.(sql|csv)$/i;
   for (const x of files) {
@@ -406,12 +482,26 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   for (const v of vendors.filter((v) => v.category === "device")) out.push(f("VT-DEV-001", v.evidence[0].file, v.evidence[0].line, v.name));
 
   // VT-RLS-003 / VT-BUCKET-001
-  for (const t of tables.filter((t) => t.personal && t.openRead)) out.push(f("VT-RLS-003", t.file, t.line, `Table ${t.name}: select policy using (true)`));
+  // Public profiles (username, display name, bio, avatar) are often a feature: a warning to confirm, not a risk.
+  // Contact details, special categories, money or location readable by anyone stay a risk.
+  const SENSITIVE_OPEN = new Set(["email", "phone", "address", "national_id", "health", "birth_date", "financial", "location", "ip_address", "religion", "ethnicity", "sexual_orientation", "political_opinion", "trade_union", "biometric", "genetic", "financial_records"]);
+  for (const t of tables.filter((t) => t.personal && t.openRead)) {
+    const sensitive = t.fields.filter((x) => SENSITIVE_OPEN.has(x.pii.category));
+    const finding = f("VT-RLS-003", t.file, t.line, `Table ${t.name}: select policy using (true)${sensitive.length ? ` – anyone can read ${[...new Set(sensitive.map((x) => x.column))].join(", ")}` : " – public profiles? If intended, record it in privacy.yaml"}`);
+    if (!sensitive.length) finding.severity = "warn";
+    out.push(finding);
+  }
   for (const b of tables.publicBuckets || []) {
-    // A bucket named for users' files (uploads, documents, CVs, IDs …) being public is critical.
-    const userFiles = /(upload|document|doc|file|attachment|cv|resume|passport|id_?card|identity|invoice|receipt|medical|journal|avatar|profile|photo|private|kyc)/i.test(b.bucket);
-    const finding = f("VT-BUCKET-001", b.file, b.line, `Bucket "${b.bucket}" is public${userFiles ? " – its name suggests users' files" : ""}`);
-    if (userFiles) finding.severity = "risk";
+    // Documents, IDs, invoices or medical files in a public bucket are critical. Profile pictures and photos are often
+    // public on purpose: a warning to confirm. A bucket for the site's own media (site, assets, products) is not a finding.
+    // Whole words of the bucket name: "profile-pictures" holds pictures, not files.
+    const words = b.bucket.toLowerCase().split(/[-_.\s]+/);
+    const sensitive = words.some((w) => /^(uploads?|documents?|docs?|files?|attachments?|cvs?|resumes?|passports?|ids?|id_?cards?|identity|identities|invoices?|receipts?|medical|journals?|private|kyc|contracts?|payslips?|licen[cs]es?|certificates?)$/.test(w));
+    const userPhotos = /(avatar|profile|photo|picture|selfie|user|member|customer)/i.test(b.bucket);
+    const siteMedia = /^(site|public|assets?|static|media|images?|img|marketing|brand(ing)?|logos?|banners?|products?|blog|cms|website|content|uploads?-public)([-_](media|assets?|images?|files|content))?$/i.test(b.bucket);
+    if (siteMedia && !sensitive && !userPhotos) continue;
+    const finding = f("VT-BUCKET-001", b.file, b.line, `Bucket "${b.bucket}" is public${sensitive ? " – its name suggests users' documents" : userPhotos ? " – users' pictures? If intended, record it in privacy.yaml" : ""}`);
+    if (sensitive) finding.severity = "risk";
     out.push(finding);
   }
 
@@ -423,7 +513,8 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
     tables.codeTables = [...used.keys()];
   }
 
-  // VT-STORE-001: personal data in localStorage / sessionStorage
+  // VT-STORE-001: personal data in localStorage / sessionStorage (one finding per file and key)
+  const storeSeen = new Set();
   for (const x of code) x.lines.forEach((l, i) => {
     if (isComment(l)) return;
     const m = l.match(/(local|session)Storage\.setItem\(\s*["'`]([\w.-]+)["'`]\s*,\s*(.*)$/);
@@ -432,7 +523,8 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
     const words = key.split("_").concat(key.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase().split("_"));
     const pii = words.map((w) => classifyField(w)).find(Boolean) || classifyField(key);
     const person = words.some((w) => isPersonObject(w) || isPersonObject(w + "s")) || /JSON\.stringify\(\s*(user|patient|customer|profile|booking|member|applicant)/i.test(val);
-    if ((pii && pii.category !== "credentials") || person) {
+    if (((pii && pii.category !== "credentials") || person) && !storeSeen.has(`${x.path}|${m[1]}|${m[2]}`)) {
+      storeSeen.add(`${x.path}|${m[1]}|${m[2]}`);
       const finding = f("VT-STORE-001", x.path, i + 1, `${m[1]}Storage key "${m[2]}"${pii ? ` – ${pii.category}` : " – person data"}`);
       if (pii && pii.special) { finding.severity = "risk"; }
       out.push(finding);
@@ -455,11 +547,18 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   // VT-AI-001: AI providers
   // One finding per AI provider. A missing transfer basis is said here, not repeated as VT-VEN-001.
   for (const v of vendors.filter((v) => v.category === "ai")) {
-    const e = inCode(v);
+    // An API key in an env file or a dependency alone shows no prompt being sent: only code that uses the provider counts.
+    const used = v.evidence.filter((e) => CODE.test(e.file) && !/(^|\/)\.env/.test(e.file) && !/^package /.test(e.how ?? ""));
+    if (!used.length && !v.evidence.some((e) => /^package /.test(e.how ?? ""))) continue;
+    const people = used.find((e) => handlesPeople(files.find((x) => x.path === e.file)?.text ?? ""));
+    const e = people ?? used[0] ?? inCode(v);
     const parts = [`Prompts go to ${where(v)}`];
     if (kids.length) parts.push("may include data about children");
     if (v.transfer === "check") parts.push("transfer basis not verified");
-    out.push({ ...f("VT-AI-001", e.file, e.line, parts.join(" · ")), vendor: v.id });
+    if (!people && !kids.length) parts.push("no personal data seen in the code that calls it");
+    const finding = { ...f("VT-AI-001", e.file, e.line, parts.join(" · ")), vendor: v.id };
+    if (!people && !kids.length) finding.severity = "info";
+    out.push(finding);
   }
 
   // VT-FONT-001: third-party requests in pages

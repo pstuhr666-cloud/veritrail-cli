@@ -128,7 +128,9 @@ export function detectVendors(files, extra = []) {
   const hit = (v, file, line, how) => {
     if (!found.has(v.id)) found.set(v.id, { ...v, evidence: [] });
     const e = found.get(v.id).evidence;
-    if (e.length < 25 && !e.some((x) => x.file === file)) e.push({ file, line, how });
+    const same = e.findIndex((x) => x.file === file);
+    if (same > -1) { if (e[same].how.startsWith("type import") && !how.startsWith("type import")) e[same] = { file, line, how }; return; }
+    if (e.length < 25) e.push({ file, line, how });
   };
   for (const f of files) {
     const base = f.path.split("/").pop();
@@ -153,7 +155,9 @@ export function detectVendors(files, extra = []) {
       f.lines.forEach((l, i) => {
         for (const m of l.matchAll(/(?:from\s+|require\(\s*|import\(\s*)["'`](?:npm:|https:\/\/esm\.sh\/|https:\/\/cdn\.skypack\.dev\/)?(@?[\w.-]+(?:\/[\w.-]+)?)(?:@[\w.^~-]+)?[^"'`]*["'`]/g)) {
           const dep = m[1];
-          for (const v of VENDORS_ALL) if ((v.packages || []).includes(dep) || (v.prefixes || []).some((p) => dep.startsWith(p))) hit(v, f.path, i + 1, `import ${dep}`);
+          // "import type" only borrows the vendor's types: weaker evidence than code that uses it.
+          const typeOnly = /^\s*import\s+type\b/.test(l);
+          for (const v of VENDORS_ALL) if ((v.packages || []).includes(dep) || (v.prefixes || []).some((p) => dep.startsWith(p))) hit(v, f.path, i + 1, `${typeOnly ? "type import" : "import"} ${dep}`);
         }
       });
     }
@@ -188,7 +192,7 @@ export function evidenceRank(e) {
   const how = String(e.how ?? "");
   if (how.startsWith("import") || how === "API call") return 0;
   if (how.startsWith("package")) return 1;
-  if (how.startsWith("config file") || how.startsWith("URL")) return 2;
+  if (how.startsWith("config file") || how.startsWith("URL") || how.startsWith("type import")) return 2;
   return isEnvExample(e.file) ? 4 : 3;
 }
 

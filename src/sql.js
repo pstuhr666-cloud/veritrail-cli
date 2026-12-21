@@ -24,7 +24,9 @@ export function parseSql(files) {
         .map((c) => ident(c.split(/\s+/)[0]));
       const line = t.slice(0, m.index).split("\n").length;
       const schema = (m[1].includes(".") ? m[1].split(".")[0] : "public").replace(/"/g, "").toLowerCase();
-      tables.set(name, { name, schema, columns, file: f.path, line });
+      // Rows that belong to an account and go with it (references auth.users / users … on delete cascade).
+      const cascadeUser = /references\s+(?:"?auth"?\.)?"?(users|accounts|profiles)"?\s*(\([^)]*\))?\s*(?:match\s+\w+\s+)?(?:on\s+update\s+\w+(\s+\w+)?\s+)?on\s+delete\s+cascade/i.test(body);
+      tables.set(name, { name, schema, columns, file: f.path, line, cascadeUser });
     }
     for (const r of t.matchAll(/alter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?([\w."]+)\s+enable\s+row\s+level\s+security/gi)) if (!rls.has(ident(r[1]))) rls.set(ident(r[1]), `${f.path}:${t.slice(0, r.index).split("\n").length}`);
     for (const d of t.matchAll(/delete\s+from\s+([\w."]+)/gi)) deletes.push(ident(d[1]));
