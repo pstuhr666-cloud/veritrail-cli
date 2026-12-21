@@ -27,6 +27,9 @@ export function manifestDeps(eco, f) {
   const out = [];
   const add = (name, i) => { if (name && !out.some((x) => x[0] === name)) out.push([name, i + 1]); };
   const base = f.path.split("/").pop();
+  // Development and test dependencies are not what runs for the users: they say nothing about where data goes.
+  if (eco === "py" && /^(requirements[-_.](dev|test|tests|lint|docs|ci)|dev[-_]requirements|test[-_]requirements)/i.test(base)) return out;
+  if (/(^|\/)requirements\/(dev|test|tests|lint|docs|ci|local)\.(txt|in)$/i.test(f.path)) return out;
   if (eco === "py") {
     let section = "";
     f.lines.forEach((l, i) => {
@@ -35,7 +38,7 @@ export function manifestDeps(eco, f) {
       if (head) { section = head[1].toLowerCase(); return; }
       if (/\.(txt|in)$/.test(base)) { if (!/^-/.test(t)) add(t.match(/^([A-Za-z0-9][\w.-]*)/)?.[1], i); return; }
       // Pipfile [packages] and Poetry [tool.poetry.dependencies]: name = "version"
-      if (/(^|\.)(packages|dev-packages|dependencies|dev-dependencies)$|^tool\.poetry\.group\.[\w-]+\.dependencies$/.test(section)) add(t.match(/^([A-Za-z0-9][\w.-]*)\s*=/)?.[1], i);
+      if (/(^|\.)(packages|dependencies)$/.test(section) && !/dev/.test(section)) add(t.match(/^([A-Za-z0-9][\w.-]*)\s*=/)?.[1], i);
       // PEP 621: dependencies = ["openai>=1", …] and optional dependency lists
       for (const m of t.matchAll(/["']([A-Za-z0-9][\w.-]*)\s*(?:\[[^\]]*\])?\s*(?:[<>=!~;@].*?)?["']/g)) if (section === "project" || section.startsWith("project.") || /dependency-groups/.test(section)) add(m[1], i);
     });
@@ -43,17 +46,24 @@ export function manifestDeps(eco, f) {
     let block = false;
     f.lines.forEach((l, i) => {
       const t = l.replace(/\/\/.*$/, "").trim();
+      if (/\/\/\s*indirect\b/.test(l)) return; // pulled in by another module, not used by this code
       if (/^require\s*\($/.test(t)) { block = true; return; }
       if (block && t === ")") { block = false; return; }
       const m = (block ? t : t.replace(/^require\s+/, "")).match(/^([\w.-]+\.[\w.-]+\/\S+)\s+v\d/);
       if (m && (block || /^require\s/.test(t))) add(m[1], i);
     });
   } else if (eco === "rb") {
-    f.lines.forEach((l, i) => add(l.match(/^\s*gem\s+["']([\w.-]+)["']/)?.[1], i));
+    let devGroup = 0;
+    f.lines.forEach((l, i) => {
+      if (/^\s*group\s+[^\n]*\bdo\b/.test(l)) { devGroup = /:production|:default/.test(l) || !/:(development|test)/.test(l) ? 0 : 1; if (!devGroup) devGroup = -1; return; }
+      if (devGroup && /^\s*end\b/.test(l)) { devGroup = 0; return; }
+      if (devGroup === 1 || /group:\s*\[?:(development|test)/.test(l)) return;
+      add(l.match(/^\s*gem\s+["']([\w.-]+)["']/)?.[1], i);
+    });
   } else if (eco === "php") {
     let j = {};
     try { j = JSON.parse(f.text); } catch { /* not JSON */ }
-    for (const name of Object.keys({ ...j.require, ...j["require-dev"] })) add(name.toLowerCase(), Math.max(0, f.lines.findIndex((l) => l.includes(`"${name}"`))));
+    for (const name of Object.keys({ ...j.require })) add(name.toLowerCase(), Math.max(0, f.lines.findIndex((l) => l.includes(`"${name}"`))));
   } else if (eco === "java") {
     if (base === "pom.xml") {
       for (const m of f.text.matchAll(/<dependency>([\s\S]*?)<\/dependency>/g)) {

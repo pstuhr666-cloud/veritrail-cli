@@ -65,7 +65,7 @@ export function codeOnly(src) {
     const c = src[i], two = src.slice(i, i + 2), three = src.slice(i, i + 3);
     if (two === "//" && (i === 0 || /[\s;{}(),=]/.test(src[i - 1]))) { while (i < n && src[i] !== "\n") i++; continue; }
     if (two === "/*") { const e = src.indexOf("*/", i + 2); i = e < 0 ? n : e + 2; out += " "; continue; }
-    if (c === "#" && (i === 0 || src[i - 1] === "\n" || /\s/.test(src[i - 1])) && !/^#(include|define|if|region|!\/)/.test(src.slice(i, i + 9))) { while (i < n && src[i] !== "\n") i++; continue; }
+    if (c === "#" && src[i + 1] !== "{" && (i === 0 || src[i - 1] === "\n" || /\s/.test(src[i - 1])) && !/^#(include|define|if|region|!\/)/.test(src.slice(i, i + 9))) { while (i < n && src[i] !== "\n") i++; continue; }
     if (three === '"""' || three === "'''") {
       const e = src.indexOf(three, i + 3); const body = src.slice(i + 3, e < 0 ? n : e);
       const f = /[fF]$/.test(out); out += f ? keepInterp(body, "{") : " "; i = e < 0 ? n : e + 3; continue;
@@ -74,7 +74,9 @@ export function codeOnly(src) {
       let j = i + 1;
       while (j < n && src[j] !== c) { if (src[j] === "\\") j++; else if (c !== "`" && src[j] === "\n") break; j++; }
       const body = src.slice(i + 1, j);
-      out += c === "`" ? keepInterp(body, "`") : /[fF]$/.test(out) ? keepInterp(body, "{") : " ";
+      // Interpolated values count as code: `${x}` (JS), f"{x}" (Python), $"{x}" (C#), "#{x}" (Ruby), "$x"/"${x}" (PHP, Kotlin).
+      out += c === "`" ? keepInterp(body, "`") : /[fF$]$/.test(out) ? keepInterp(body, "{")
+        : c === '"' ? " " + [...body.matchAll(/#\{([^}]*)\}|\$\{([^}]*)\}|\$(\w+(?:->\w+|\.\w+)*)/g)].map((m) => m[1] ?? m[2] ?? m[3]).join(" ") + " " : " ";
       i = j + 1; continue;
     }
     out += c; i++;
@@ -115,15 +117,19 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   for (const x of files) {
     // Development and test config (a US test server in .env.development) is not what runs for the client.
     if (/\.md$/.test(x.path) || isDevConfig(x.path)) continue;
+    // Templates and framework defaults: .env.example, and env('AWS_DEFAULT_REGION', 'us-east-1') in a fresh
+    // Laravel config are what the framework ships, not a region the app chose.
+    if (/\.(example|sample|dist|template)$|\.env\.(example|sample)/i.test(x.path)) continue;
     // One finding per file: the same region repeated in a variable and a URL is one decision.
     let hit = null;
     x.lines.forEach((l, i) => {
       if (hit || isComment(l)) return;
+      if (/\benv\s*\(\s*["'][A-Z_]*REGION["']\s*,\s*["'][\w-]+["']\s*\)/.test(l) && !/eu-/.test(l)) return;
       if (REGION.test(l) && !/eu-|europe/.test(l)) hit = f("VT-REG-001", x.path, i + 1, `Region ${l.match(REGION)[0]}`);
       else if (x.path.endsWith("vercel.json") && /regions/.test(x.text) && VERCEL_REGION.test(l)) hit = f("VT-REG-001", x.path, i + 1, `Vercel function region ${l.match(VERCEL_REGION)[1]} (USA/Asia)`);
     });
-    // In code that never touches people (a video renderer, a build script) the region matters less: info, not a warning.
-    if (hit && CODE.test(x.path) && !handlesPeople(x.text)) { hit.severity = "info"; hit.detail += " – no personal data seen in this file"; }
+    // In code that never touches people (a video renderer, a build script) the region is not a transfer of personal data.
+    if (hit && CODE.test(x.path) && !handlesPeople(x.text)) continue;
     if (hit) out.push(hit);
   }
 
@@ -153,7 +159,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   // VT-HTTP-001: calls to http:// endpoints outside the developer's own machine
   const LOCAL = /^http:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|host\.docker\.internal|[\w-]+\.(local|localhost|test|internal|example)\b|[\w-]+:\d|[\w-]+\/|[\w-]+$)/i;
   const NOT_ENDPOINT = /^http:\/\/(www\.w3\.org|schemas\.|xmlns|purl\.org|ns\.adobe|json-schema\.org|www\.apache\.org|example\.(com|org|net))/i;
-  const CALL = /\b(fetch|axios(\.\w+)?|requests\.\w+|httpx\.\w+|http\.(Post|Get|NewRequest|PostForm)|HttpClient|got|ky|\$http|urlopen|RestTemplate|WebClient|HttpRequest|Net::HTTP|Faraday|curl_init|Http::\w+)\s*[(.]/;
+  const CALL = /\b(fetch|axios(\.\w+)?|requests\.\w+|httpx\.\w+|http\.(Post|Get|NewRequest|PostForm)|HttpClient|got|ky|\$http|urlopen|RestTemplate|WebClient|HttpRequest|Net::HTTP|Faraday|curl_init|Http::\w+)\s*[(.]|\.(postForObject|postForEntity|getForObject|getForEntity|exchange|PostAsync|GetAsync|PutAsync|DeleteAsync|SendAsync|PostAsJsonAsync|PutAsJsonAsync|GetStringAsync|GetFromJsonAsync)\s*\(|\bURI\.create\s*\(|\bnew\s+(URL|Uri)\s*\(/;
   const SECRET_NEAR = /authorization|bearer|token|password|passwd|api[_-]?key|secret|cpr|ssn/i;
   for (const x of code) {
     if (isTestFile(x.path)) continue;
@@ -202,13 +208,17 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const usesSupabase = vendors.some((v) => v.id === "supabase");
 
   // VT-SPECIAL-001 / VT-IP-001 / VT-LOC-001 / VT-PWD-001: what the tables hold
-  const HASHING = /\b(bcrypt|argon2|scrypt|pbkdf2|password_hash\s*\(|hashpw|PasswordHasher|BCrypt|make_password|has_secure_password|Hash::make|passlib|werkzeug\.security|generate_password_hash|hashPassword|crypto\.subtle\.deriveBits)/i;
+  const HASHING = /\b\w*(GeneratePasswordHash|HashPassword|hash_password|hashPassword|PasswordHasher|passwordEncoder|PasswordEncoder|encodePassword)\w*\b|\b(bcrypt|argon2|scrypt|pbkdf2|password_hash\s*\(|hashpw|PasswordHasher|BCrypt|make_password|has_secure_password|Hash::make|passlib|werkzeug\.security|generate_password_hash|hashPassword|crypto\.subtle\.deriveBits)/i;
   const managedAuth = vendors.some((v) => v.category === "auth") || files.some((x) => /\.auth\.(signUp|signInWithPassword|signInWithOtp|signInWithOAuth)|next-auth|@auth\/core|firebase\/auth|getAuth\(/.test(x.text));
   const hashes = files.some((x) => !isTestFile(x.path) && HASHING.test(x.text));
   for (const t of tables.filter((t) => t.personal)) {
     const noRls = !t.rls && !t.orm && usesSupabase && /supabase|migrations/.test(t.file);
     const noRetention = !t.retentionJob && !hasCron;
-    const special = t.fields.filter((x) => x.pii.special && x.pii.category !== "national_id");
+    // A patient tied to an appointment, a case, a record, a prescription or a message is health data (the visit
+    // itself says something about the person's health); a patient tied to a review or a token is not.
+    const MEDICAL = /appointment|consult|visit|treatment|case|record|journal|prescri|document|message|note|exam|lab|test_?result|admission|referral|therap/i;
+    const medical = t.fields.some((x) => x.pii.category === "patient_ref") && (MEDICAL.test(t.name) || t.columns.some((c) => MEDICAL.test(String(c)) && !/_id$/.test(String(c))) || /appointment|consult|treatment|prescri/i.test(t.file));
+    const special = [...t.fields.filter((x) => x.pii.special && x.pii.category !== "national_id"), ...(medical ? t.fields.filter((x) => x.pii.category === "patient_ref").map((x) => ({ ...x, pii: { category: "health (medical record of a patient)", special: true } })) : [])];
     if (special.length) {
       const finding = f("VT-SPECIAL-001", t.file, t.line, `Table ${t.name}: ${[...new Set(special.map((x) => `${x.pii.category.replace(/_/g, " ")} (${x.column})`))].join(", ")}${noRls ? " – and no Row Level Security" : ""}`);
       if (noRls) finding.severity = "risk";
@@ -244,7 +254,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
 
   // VT-LOG-001: logging calls with personal data
   // Logging calls in JavaScript, Python, Go, Java/Kotlin, C#, Ruby and PHP.
-  const LOG = /\b(console\.(log|info|warn|error|debug)|_?logger\.(info|warn|warning|error|debug|trace|log|fatal)|log\.(info|warn|error|debug|trace|print|printf|println|fatal|fatalf)|print|println|logging\.(info|warning|error|debug)|fmt\.(print|printf|println|fprintf|fprintln)|slog\.(info|warn|error|debug)|System\.(out|err)\.(println|print|printf)|Console\.(WriteLine|Write)|_?logger\.Log(Information|Warning|Error|Debug|Trace|Critical)|Log\.(Information|Warning|Error|Debug|Verbose|Fatal)|Rails\.logger\.(info|warn|error|debug)|error_log|var_dump|print_r|Log::(info|warning|error|debug))\s*\(|^\s*(puts|p|pp)\s+(?=[\w"'])/i;
+  const LOG = /\b(console\.(log|info|warn|error|debug)|[A-Za-z_]*logger\.(info|warn|warning|error|debug|trace|log|fatal|exception|critical)|log\.(info|warn|error|debug|trace|print|printf|println|fatal|fatalf)|print|println|logging\.(info|warning|error|debug)|fmt\.(print|printf|println|fprintf|fprintln)|slog\.(info|warn|error|debug)|System\.(out|err)\.(println|print|printf)|Console\.(WriteLine|Write)|_?logger\.Log(Information|Warning|Error|Debug|Trace|Critical)|Log\.(Information|Warning|Error|Debug|Verbose|Fatal)|Rails\.logger\.(info|warn|error|debug)|error_log|var_dump|print_r|Log::(info|warning|error|debug))\s*\(|^\s*(puts|p|pp)\s+(?=[\w"'])/i;
   // Printing to the screen is not logging when the program is a command-line tool: the person who ran the command
   // asked to see that data. Real loggers (log., slog., logger., logging.) and stderr still count everywhere.
   const STDOUT = /^(print|println|fmt\.(print|printf|println)|System\.out\.|Console\.Write|puts|p|pp|var_dump|print_r|console\.(log|info))/i;
@@ -264,17 +274,30 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
       // Go/PHP writers: only stderr is a log; Fprintf into a buffer, a file or an HTTP response is not.
       if (/^fmt\.fprint/i.test(call) && !/os\.Stderr/.test(l)) return;
       if (cliOutput && STDOUT.test(call)) return;
-      const raw = l.slice(l.indexOf(m[0]) + m[0].length);
+      // The whole call, also when its arguments continue on the next lines (until the brackets close, at most 8 lines).
+      let raw = l.slice(l.indexOf(m[0]) + m[0].length);
+      const callText = l.slice(l.indexOf(m[0])).replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "");
+      for (let j = i + 1, depth = (callText.match(/\(/g) || []).length - (callText.match(/\)/g) || []).length; depth > 0 && j < Math.min(x.lines.length, i + 8); j++) {
+        raw += " " + x.lines[j];
+        depth += (x.lines[j].match(/\(/g) || []).length - (x.lines[j].match(/\)/g) || []).length;
+      }
+      // GetUserId(User), userId(…): an opaque id, not the person. serverAddress, hostAddress: a machine, not a person.
+      raw = raw.replace(/\b\w*Id\s*\([^()]*\)/g, "").replace(/\b\w*(server|host|service|remote|bind|listen|proxy|base|api|socket|mac|ip|grpc|channel)_?(address|addr)\w*\b/gi, "");
       // Values interpolated into the message: \`${user.email}\`, f"{user.email}", $"{user.Email}", "#{user.email}".
       const inside = [...raw.matchAll(/[$#]?\{\s*([A-Za-z_][\w.]*)\s*\}/g)].map((x) => x[1]);
       // Strings out, and counts: len(users), count($rows), users.length say how many, not who.
       const args = raw.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "").replace(/([{,]\s*)[A-Za-z_$][\w$]*\s*:(?!:)/g, "$1").replace(/\b(len|count|cap|size|sizeof)\s*\([^()]*\)/gi, "").replace(/[\w.]+\.(length|size|count)\b(\(\))?/g, "");
       // Java/Kotlin getters read as fields: patient.getDiagnosis() → patient.diagnosis
       const getters = [...raw.matchAll(/\b([a-z_]\w*)\.(?:get|is)([A-Z]\w*)\(\)/g)].map((x) => `${x[1]}.${x[2][0].toLowerCase()}${x[2].slice(1)}`);
-      const ids = [...(args.match(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g) || []), ...inside, ...getters];
+      // Keys read from request data or hashes: params[:email], $request['email'], data["phone"], request.POST['email'].
+      const keys = [...raw.matchAll(/\b(?:params|request|req|data|body|input|form|payload|user|POST|GET)\b[\w.>-]*\[\s*[:"']?([A-Za-z_]\w*)["']?\s*\]/g)].map((x) => `field.${x[1]}`);
+      const ids = [...(args.match(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g) || []), ...inside, ...getters, ...keys];
       for (const id of ids) {
         const parts = id.split(".");
+        // Constants (PATIENT_CASE_CREATE, Messages.USER_CREATED) are fixed text, not data about a person.
+        if (/^[A-Z][A-Z0-9_]+$/.test(parts[parts.length - 1])) continue;
         const last = snakeCase(parts[parts.length - 1]);
+        if (/_(id|ids|uuid|key|count|length)$/.test(last)) continue; // phone_number_id, email_count: an id or a count, not the data
         if (/^(id|length|count|status|message|code|name)$/.test(last) && parts.length > 1 && last !== "name") continue;
         // x.name where x is clearly not a person (a tool, file, package, error …) is not personal data.
         if (last === "name" && parts.length > 1 && /^(tool|file|pkg|package|project|repo|repository|vendor|rule|bucket|table|column|field|event|err|error|e|cmd|command|step|job|task|key|model|route|page|component|module|plugin|feature|env|branch|tag|app|service|product|plan|org|organisation|organization|team|workspace|channel|queue|metric|span|fn|func|handler|action|resource|schema|type|cls|klass)$/i.test(parts[parts.length - 2])) continue;
@@ -294,7 +317,10 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
       const h = hits[0];
       const kinds = [...new Set(hits.map((x) => x.what))].join(", ");
       const detail = hits.length === 1 ? `${h.call}(${h.id}…) – ${h.what}` : `${hits.length} places (lines ${hits.slice(0, 6).map((x) => x.line).join(", ")}${hits.length > 6 ? " …" : ""}) – ${kinds}`;
-      out.push({ ...f("VT-LOG-001", x.path, h.line, detail), lines: hits.map((x) => x.line) });
+      const finding = { ...f("VT-LOG-001", x.path, h.line, detail), lines: hits.map((x) => x.line) };
+      // console.log in a browser component writes to the user's own console, not to a server log: worth fixing, less severe.
+      if (/^console\./.test(h.call) && (/^\s*["']use client["']/m.test(x.text) || /(^|\/)(components|pages|app)\/.*\.(jsx|tsx|vue|svelte)$/.test(x.path) && !/(^|\/)(api|server)\//.test(x.path))) { finding.severity = "warn"; finding.detail += " – in the browser console"; }
+      out.push(finding);
     }
   }
 
@@ -328,6 +354,8 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   ];
   for (const x of files) {
     if (/\.(md|mdx|txt|svg)$/i.test(x.path) || /(^|\/)(examples?|docs?|samples?|locales?|i18n|translations?)\//i.test(x.path)) continue;
+    // A test of masking or redaction feeds the textbook example numbers on purpose.
+    if (isTestFile(x.path) && /redact|mask|anonymi|scrub|sanitiz|pii/i.test(x.path)) continue;
     x.lines.forEach((l, i) => {
       if (l.length > 2000 || FAKE_LINE.test(l) || /uuid|sha\d*|hash|checksum|integrity|version|\d{4}-\d{2}-\d{2}/i.test(l)) return;
       for (const [label, key, re, check] of ID_CHECKS) {
@@ -379,9 +407,15 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const WEAK = /^(pass(word)?|passwd|secret|postgres|root|admin|changeme|test|user|mysql|redis|p@ss)\d*$/i;
   const EXAMPLE_FILE = /(^|\/)(examples?|docs?|samples?)\/|\.example\b|\.sample\b|(^|\/)(locales?|lang(uages?)?|i18n|translations?|messages)\/|translations?\.\w+$|i18n\.\w+$/i;
   const PASSWORD = /["']?\b(?:pass(?:word)?|passwd|pwd|db_?pass(?:word)?|admin_?pass(?:word)?)["']?\s*[:=]\s*["'`]([^"'`\s]{6,})["'`]/i;
+  const APP_CONFIG = /(^|\/)(settings(\/\w+)?\.py|appsettings(\.\w+)?\.json|(application|bootstrap)[\w-]*\.(properties|ya?ml)|config\/secrets\.yml|wp-config\.php)$/;
+  const DEV_CONFIG = /(\.|-|_|\/)(dev|development|local|test|testing)(\.|\/|$)|\.Development\.json$/i;
   for (const x of files) {
     if (/\.(md|mdx|txt|csv)$/i.test(x.path)) continue;
-    const test = testish(x.path), example = EXAMPLE_FILE.test(x.path);
+    // Generated migrations and model snapshots repeat the seed data; fixture and seed generators use made-up users.
+    const test = testish(x.path) || /(^|\/)Migrations\/.*\.(Designer\.cs|cs)$|ModelSnapshot\.cs$|(^|\/)(generate_)?(fixtures?|seeds?|seeders?|factories)(\/|\.py$|_\w*\.py$)|(^|\/)commands?\/(db|seed)\w*\.py$/i.test(x.path), example = EXAMPLE_FILE.test(x.path);
+    const base = x.path.split("/").pop();
+    // Rails: the master key decrypts every credential of the app.
+    if (/(^|\/)config\/(master|credentials\/\w+)\.key$/.test(x.path) && /^[0-9a-f]{32}\s*$/.test(x.text)) out.push(f("VT-SEC-001", x.path, 1, "Rails master key is committed (value hidden)"));
     let sec2 = 0;
     const weak = (rule, line, detail) => { if (rule === "VT-SEC-002") { if (sec2++) return; } out.push(f(rule, x.path, line, detail)); };
     x.lines.forEach((l, i) => {
@@ -393,7 +427,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
       if (test || example || isComment(l)) return; // tests, examples and comments use made-up passwords and local databases on purpose
       if (/\bsk_test_[0-9a-zA-Z]{12,}/.test(l)) weak("VT-SEC-002", i + 1, "Stripe test key in the code (value hidden)");
       const db = l.match(DB_URL);
-      if (db && !PLACEHOLDER.test(db[0]) && !WEAK.test(db[1]) && !/^\$\{?/.test(db[1])) {
+      if (db && !PLACEHOLDER.test(db[0]) && !WEAK.test(db[1]) && !/^\$\{?|^\{|^%\(/.test(db[1])) {
         // A host without a dot is a container or service name (docker compose, CI): a local database.
         const local = !db[2].includes(".") || /^(localhost|127\.0\.0\.1|0\.0\.0\.0|host\.docker\.internal)$/i.test(db[2]) || /(^|\/)(\.gitlab-ci\.yml|\.github\/workflows\/|docker-compose)/.test(x.path);
         weak(local ? "VT-SEC-002" : "VT-SEC-001", i + 1, `Database address with a password${local ? " (local)" : ""} (value hidden)`);
@@ -404,14 +438,28 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
         const local = /^(\(?localdb\)?|localhost|127\.0\.0\.1|\.|0\.0\.0\.0|host\.docker\.internal)([\\,:].*)?$/i.test(cs[1].trim()) || !cs[1].includes(".");
         weak(local ? "VT-SEC-002" : "VT-SEC-001", i + 1, `Connection string with a password${local ? " (local)" : ""} (value hidden)`);
       }
-      // Spring and similar config: spring.datasource.password=… / password: … (no quotes needed)
-      if (/(^|\/)(application|bootstrap)[\w-]*\.(properties|ya?ml)$/.test(x.path)) {
+      // Framework config committed with real keys: Django settings, .NET appsettings, Spring application.*, Rails secrets.
+      // A development or local config is a weaker case (VT-SEC-002); a key read from the environment is fine.
+      if (APP_CONFIG.test(x.path)) {
+        // JSON can hold several pairs on one line ("Jwt": { "Key": "…" }); other formats have one per line.
+        const k = x.path.endsWith(".json")
+          ? [...l.matchAll(/"([\w.-]*(?:secret|key|token|jwt)[\w.-]*)"\s*:\s*"([^"\s]{16,})"/gi)].find((p) => !/^(public|publishable|anon)/i.test(p[1]))
+          : l.match(/^\s*["']?([\w.-]*?(?:secret|private[_-]?key|api[_-]?key|access[_-]?key|token|jwt[\w.-]*|signing[_-]?key|encryption[_-]?key|SECRET_KEY|^\s*["']?key))["']?\s*[:=]\s*["']?([^"'\s,{}]{16,})["']?\s*,?\s*$/i);
+        if (k && !/password|passwd|pwd/i.test(k[1]) && !/^https?:\/\//i.test(k[2]) && !PLACEHOLDER.test(k[2]) && !/^(\$\{|%\(|ENV\[|os\.environ|<%=|env\(|process\.env)/i.test(k[2]) && /[A-Za-z]/.test(k[2]) && /\d/.test(k[2])) {
+          const dev = DEV_CONFIG.test(x.path) || /^django-insecure-/.test(k[2]);
+          (dev ? weak : (r, ln, d) => out.push(f(r, x.path, ln, d)))(dev ? "VT-SEC-002" : "VT-SEC-001", i + 1, `${k[1].trim()} in ${base}${dev ? " (development config)" : ""} (value hidden)`);
+        }
+      }
+      // Spring, Rails and similar config: spring.datasource.password=… / password: … (no quotes needed)
+      if (/(^|\/)(application|bootstrap)[\w-]*\.(properties|ya?ml)$|(^|\/)config\/database\.yml$/.test(x.path)) {
         const sp = l.match(/^\s*[\w.-]*password\s*[:=]\s*([^\s'"$#{]{6,})\s*$/i);
         if (sp && !PLACEHOLDER.test(sp[1]) && !WEAK.test(sp[1])) weak("VT-SEC-002", i + 1, "Password in the application config (value hidden)");
       }
       if (!isComment(l)) {
         const p = l.match(PASSWORD);
-        if (p && !PLACEHOLDER.test(p[1]) && !WEAK.test(p[1]) && !/^(process\.env|import\.meta|env\.|os\.environ|\$\{?|true|false|null|none|undefined|string|current-password|new-password)/i.test(p[1]) && /[0-9!#$%&*+?@^~]/.test(p[1]))
+        // A stored hash (bcrypt, argon2, ASP.NET Identity) is not a password.
+        const hash = (v) => /^\$(2[aby]|argon2|pbkdf2|scrypt)\$|^AQAAAA|^[A-Za-z0-9+/]{60,}={0,2}$/.test(v);
+        if (p && !PLACEHOLDER.test(p[1]) && !WEAK.test(p[1]) && !hash(p[1]) && !/^(process\.env|import\.meta|env\.|os\.environ|\$\{?|true|false|null|none|undefined|string|current-password|new-password)/i.test(p[1]) && /[0-9!#$%&*+?@^~]/.test(p[1]))
           weak("VT-SEC-002", i + 1, "Password written in the code (value hidden)");
       }
     });
@@ -520,6 +568,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
     const m = l.match(/(local|session)Storage\.setItem\(\s*["'`]([\w.-]+)["'`]\s*,\s*(.*)$/);
     if (!m) return;
     const key = m[2].replace(/[-.]/g, "_"), val = m[3];
+    if (/secret|token|intent|session_?id|csrf|nonce/i.test(key)) return;
     const words = key.split("_").concat(key.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase().split("_"));
     const pii = words.map((w) => classifyField(w)).find(Boolean) || classifyField(key);
     const person = words.some((w) => isPersonObject(w) || isPersonObject(w + "s")) || /JSON\.stringify\(\s*(user|patient|customer|profile|booking|member|applicant)/i.test(val);
@@ -548,8 +597,14 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   // One finding per AI provider. A missing transfer basis is said here, not repeated as VT-VEN-001.
   for (const v of vendors.filter((v) => v.category === "ai")) {
     // An API key in an env file or a dependency alone shows no prompt being sent: only code that uses the provider counts.
-    const used = v.evidence.filter((e) => CODE.test(e.file) && !/(^|\/)\.env/.test(e.file) && !/^package /.test(e.how ?? ""));
-    if (!used.length && !v.evidence.some((e) => /^package /.test(e.how ?? ""))) continue;
+    let used = v.evidence.filter((e) => CODE.test(e.file) && !/(^|\/)\.env/.test(e.file) && !/^package /.test(e.how ?? ""));
+    // Ruby and PHP load gems and packages without imports: a gem in the Gemfile plus the client class in the code counts.
+    if (!used.length && v.evidence.some((e) => /(^|\/)(Gemfile|composer\.json)$/.test(e.file))) {
+      const word = v.name.split(/[\s(]/)[0].replace(/[^\w]/g, "");
+      const re = new RegExp(`\\b${word}(::|\\\\|->|\\.client|\\s*\\()`, "i");
+      for (const x of code) { const i = x.lines.findIndex((l) => re.test(l) && !isComment(l)); if (i >= 0) { used = [{ file: x.path, line: i + 1, how: `uses ${word}` }]; break; } }
+    }
+    if (!used.length) continue;
     const people = used.find((e) => handlesPeople(files.find((x) => x.path === e.file)?.text ?? ""));
     const e = people ?? used[0] ?? inCode(v);
     const parts = [`Prompts go to ${where(v)}`];
@@ -577,7 +632,24 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   // VT-DSR-001: account deletion
   const personal = tables.some((t) => t.personal) || vendors.some((v) => v.category === "auth" || v.id === "supabase");
   const DELETE = /deleteUser|delete_user|deleteAccount|delete_account|delete-account|removeAccount|auth\.admin\.deleteUser|slet[\w-]*konto|sletKonto|deleteMe/i;
-  if (personal && !code.some((x) => DELETE.test(x.text))) out.push(f("VT-DSR-001", "", 0, "No function found that deletes a user and their data"));
+  // A delete path in the framework's own words (a delete view, a DELETE route, a destroy action, Devise
+  // :registerable) counts when it is about a person or their account – not a product or a post.
+  const DELETE_ROUTE = /\b\w*DeleteView\b|@DeleteMapping\s*\(|\[HttpDelete|\bMapDelete\s*\(|Route::delete\s*\(|\b(router|r|app|api|group|g|e|mux|v1|users?)\.(DELETE|Delete|delete)\s*\(\s*["'`]|\bdef\s+(delete|destroy)_?\w*\s*\(?|:registerable\b|\b(DeleteAction|DeleteBulkAction)::make\b/;
+  const ACCOUNTISH = /(user|account|patient|customer|client|member|profile|employee|student|person|subscriber)|(^|[^a-z])me([^a-z]|$)/i;
+  const NOT_PERSON = /appointment|booking|reservation|review|comment|post|session|permission|logout|location|schedule|organi[sz]ation|speciality|specialty|order|item|product|image|document|message|override|category|tag|status|department/i;
+  // What a delete route is about: its path and the name of the method or view below it – plus the controller's file name
+  // for a route like "/{id}" (only the names, not the method body: patientService.delete… says nothing about the route).
+  const deletesPeople = (x) => x.lines.some((l, i) => {
+    if (!DELETE_ROUTE.test(l) || isComment(l)) return false;
+    if (/:registerable\b/.test(l)) return true;
+    const names = [...l.matchAll(/["'`]([^"'`]*)["'`]/g)].map((m) => m[1]).join(" ") + " " + (x.lines.slice(i, i + 3).join(" ").match(/\b(?:def|function|func|public|private|async)?\s*([A-Za-z_]\w*)\s*\((?![^)]*=>)/g) || []).join(" ");
+    const file = x.path.split("/").pop().replace(/\.\w+$/, "");
+    return (ACCOUNTISH.test(names) || ACCOUNTISH.test(file)) && !NOT_PERSON.test(names) && !NOT_PERSON.test(file);
+  });
+  // Without user accounts (no sign-in provider, no users or accounts table, no password column) there is no account to delete.
+  const hasAccounts = vendors.some((v) => v.category === "auth") || tables.some((t) => /^(.*_)?(users?|accounts?|profiles?|members?|customers?|patients?|auth_user)$/.test(t.name) || (t.columns ?? []).some((c) => /password/i.test(String(c))))
+    || code.some((x) => /\.auth\.(signUp|signInWith\w+|getUser|admin)|devise\b|AbstractUser|UserManager<|IdentityUser|django\.contrib\.auth|passport\.|next-auth|@auth\/core|has_secure_password|Auth::(attempt|user)|login_user\(|flask_login|SecurityFilterChain|UserDetails/.test(x.text));
+  if (personal && hasAccounts && !code.some((x) => DELETE.test(x.text) || deletesPeople(x))) out.push(f("VT-DSR-001", "", 0, "No function found that deletes a user and their data"));
   // VT-DSR-003: the deletion exists – does it reach the vendors that keep a copy of the person?
   const erasure = erasureMap(files, vendors);
   const missed = erasure.filter((e) => !e.reached);
@@ -590,7 +662,10 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const genAt = code.filter((x) => !isTestFile(x.path)).map((x) => ({ x, i: x.lines.findIndex((l) => GEN.test(l) && !isComment(l)) })).find((y) => y.i > -1);
   if (ai.length && genAt) out.push(f("VT-AIACT-001", genAt.x.path, genAt.i + 1, `${ai.map((v) => v.name).join(", ")} generates content for users`));
   const EXPORT = /export_?(user|account|my|personal)?_?data|exportMyData|downloadMyData|download_my_data|data_?export|getMyData|get_my_data|takeout|gdpr_?export|portability|exportAccount/i;
-  if (personal && !code.some((x) => EXPORT.test(x.text))) out.push(f("VT-DSR-002", "", 0, "No function found that gives users their data (access or export)"));
+  // Access also counts: a "/me" endpoint returning the user's own data, or a CSV/JSON export of people's records.
+  const ACCESS = /["'`]\/?(api\/)?(v\d+\/)?(users?\/|accounts?\/|profiles?\/|auth\/)?me["'`?]|\bto_csv\b|csv\.writer|ExportCsv|exportToCsv|export_csv|\.csv["'`]/i;
+  const givesAccess = (x) => x.lines.some((l, i) => { if (!ACCESS.test(l) || isComment(l)) return false; const w = x.lines.slice(Math.max(0, i - 3), i + 4).join(" ") + " " + x.path; return ACCOUNTISH.test(w) && !NOT_PERSON.test(x.path.split("/").pop()); });
+  if (personal && hasAccounts && !code.some((x) => EXPORT.test(x.text) || givesAccess(x))) out.push(f("VT-DSR-002", "", 0, "No function found that gives users their data (access or export)"));
 
   // De-duplicate identical rule+file+line
   const seen = new Set();

@@ -1,0 +1,23 @@
+# bitbucket-pipelines.yml
+# Scans pull requests; scans and uploads to Veritrail from main.
+# Repository variable: VERITRAIL_TOKEN (Repository settings → Repository variables, Secured).
+image: node:22
+definitions:
+  steps:
+    - step: &veritrail
+        name: Veritrail GDPR scan
+        script:
+          - npx --yes veritrail-cli@0.9 scan --no-write --fail-on risk --sarif veritrail.sarif
+        artifacts: [veritrail.sarif]
+    - step: &veritrail-upload
+        name: Veritrail GDPR scan and upload
+        script:
+          - npx --yes veritrail-cli@0.9 scan --no-write --fail-on risk --sarif veritrail.sarif --upload --project "$BITBUCKET_REPO_SLUG"
+        artifacts: [veritrail.sarif]
+pipelines:
+  pull-requests:
+    "**":
+      - step: *veritrail
+  branches:
+    main:
+      - step: *veritrail-upload

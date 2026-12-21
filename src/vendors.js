@@ -36,12 +36,12 @@ export const VENDORS = [
   // AI
   { id: "openai", name: "OpenAI", country: "US", transfer: "check", category: "ai", packages: ["openai", "@ai-sdk/openai"], prefixes: ["@openai/"], urls: ["api.openai.com"], env: ["OPENAI_API_KEY"] },
   { id: "anthropic", name: "Anthropic", country: "US", transfer: "check", category: "ai", packages: ["@anthropic-ai/sdk", "@ai-sdk/anthropic"], urls: ["api.anthropic.com"], env: ["ANTHROPIC_API_KEY"] },
-  { id: "google-ai", name: "Google Gemini", country: "US", transfer: "dpf", category: "ai", packages: ["@google/generative-ai", "@google/genai", "@ai-sdk/google"], env: ["GEMINI_API_KEY", "GOOGLE_API_KEY"] },
+  { id: "google-ai", name: "Google Gemini", country: "US", transfer: "dpf", category: "ai", urls: ["generativelanguage.googleapis.com"], packages: ["@google/generative-ai", "@google/genai", "@ai-sdk/google"], env: ["GEMINI_API_KEY", "GOOGLE_API_KEY"] },
   { id: "mistral", name: "Mistral AI", country: "FR", transfer: "eu", category: "ai", packages: ["@mistralai/mistralai", "@ai-sdk/mistral"], env: ["MISTRAL_API_KEY"] },
   // Google Workspace APIs (one entry per API when the code shows which; otherwise the general one)
   { id: "google-calendar", name: "Google Calendar", country: "US", transfer: "dpf", category: "productivity", packages: ["@googleapis/calendar"], code: [/google\.calendar\(/, /googleapis\.com\/calendar\//] },
   { id: "google-drive", name: "Google Drive", country: "US", transfer: "dpf", category: "productivity", packages: ["@googleapis/drive"], code: [/google\.drive\(/, /googleapis\.com\/(upload\/)?drive\//] },
-  { id: "gmail", name: "Gmail", country: "US", transfer: "dpf", category: "email", packages: ["@googleapis/gmail"], code: [/google\.gmail\(/, /gmail\.googleapis\.com/] },
+  { id: "gmail", name: "Gmail", country: "US", transfer: "dpf", category: "email", packages: ["@googleapis/gmail"], code: [/google\.gmail\(/, /gmail\.googleapis\.com/, /smtp\.gmail\.com/, /\bservice\s*:\s*["']gmail["']/i] },
   { id: "google-apis", name: "Google APIs (Calendar, Drive, Gmail …)", country: "US", transfer: "dpf", category: "productivity", packages: ["googleapis", "google-auth-library"], prefixes: ["@googleapis/"] },
   // Devices on the local network
   { id: "google-cast", name: "Google Cast / Google Home speaker", country: "Local network (Google device)", transfer: "local", category: "device", packages: ["castv2-client", "castv2", "chromecast-api", "nodecast-js", "@homebridge/castv2"] },
@@ -74,12 +74,27 @@ export const VENDORS = [
   { id: "lovable-ai", name: "Lovable AI Gateway", country: "SE (forwards to US model providers)", transfer: "check", category: "ai", urls: ["ai.gateway.lovable.dev"], env: ["LOVABLE_API_KEY"] },
   { id: "elevenlabs", name: "ElevenLabs", country: "US", transfer: "check", category: "ai", packages: ["elevenlabs", "@elevenlabs/elevenlabs-js"], urls: ["api.elevenlabs.io"] },
   { id: "zapier", name: "Zapier", country: "US", transfer: "check", category: "automation", urls: ["hooks.zapier.com"] },
-  { id: "make", name: "Make", country: "CZ", transfer: "eu", category: "automation", urls: ["hook.eu1.make.com", "hook.eu2.make.com"] },
+  { id: "make", name: "Make", country: "CZ", transfer: "eu", category: "automation", urls: ["hook.eu1.make.com", "hook.eu2.make.com", "hook.make.com", "hook.integromat.com"] },
   { id: "make-us", name: "Make (US region)", country: "US", transfer: "check", category: "automation", urls: ["hook.us1.make.com", "hook.us2.make.com"] },
   { id: "formspree", name: "Formspree", country: "US", transfer: "check", category: "forms", urls: ["formspree.io"], packages: ["@formspree/react"] },
   { id: "emailjs", name: "EmailJS", country: "check", transfer: "check", category: "email", packages: ["@emailjs/browser", "emailjs-com"], urls: ["api.emailjs.com"] },
   { id: "gravatar", name: "Gravatar (Automattic)", country: "US", transfer: "check", category: "avatars", urls: ["gravatar.com/avatar"] },
   { id: "dicebear", name: "DiceBear API", country: "DE", transfer: "eu", category: "avatars", urls: ["api.dicebear.com"] },
+  // Maps, messaging, realtime and more (added December 2026 from the answer-key review)
+  { id: "google-maps", name: "Google Maps Platform", country: "US", transfer: "dpf", category: "maps", urls: ["maps.googleapis.com"], packages: ["@googlemaps/js-api-loader", "@react-google-maps/api", "@vis.gl/react-google-maps", "@googlemaps/google-maps-services-js", "google-map-react"] },
+  { id: "pusher", name: "Pusher", country: "UK (EU cluster available)", transfer: "check", category: "realtime", packages: ["pusher", "pusher-js"], urls: ["pusherapp.com"] },
+  { id: "whatsapp", name: "WhatsApp Business (Meta)", country: "IE/US", transfer: "dpf", category: "messaging", packages: ["whatsapp-web.js", "@whiskeysockets/baileys"], urls: ["waba.360dialog.io", "waba-v2.360dialog.io", "api.whatsapp.com", "graph.facebook.com/v"] },
+  { id: "telegram", name: "Telegram", country: "AE", transfer: "check", category: "messaging", packages: ["node-telegram-bot-api", "telegraf", "grammy"], urls: ["api.telegram.org"] },
+  { id: "viber", name: "Rakuten Viber", country: "LU", transfer: "eu", category: "messaging", packages: ["viber-bot"], urls: ["chatapi.viber.com"] },
+  { id: "groq", name: "Groq", country: "US", transfer: "check", category: "ai", packages: ["groq-sdk", "@ai-sdk/groq"], urls: ["api.groq.com"], env: ["GROQ_API_KEY"] },
+  { id: "langsmith", name: "LangSmith (LangChain)", country: "US (EU region available)", transfer: "check", category: "monitoring", packages: ["langsmith"], urls: ["api.smith.langchain.com"], env: ["LANGCHAIN_API_KEY", "LANGSMITH_API_KEY"] },
+  { id: "render", name: "Render", country: "US (EU region available)", transfer: "check", category: "hosting", files: ["render.yaml"] },
+  { id: "railway", name: "Railway", country: "US (EU region available)", transfer: "check", category: "hosting", files: ["railway.json", "railway.toml", "railway.yml", "railway.yaml"] },
+  { id: "heroku", name: "Heroku (Salesforce)", country: "US (EU region available)", transfer: "dpf", category: "hosting", urls: ["herokuapp.com"] },
+  { id: "xero", name: "Xero", country: "NZ/US", transfer: "check", category: "accounting", packages: ["xero-node"], urls: ["api.xero.com"] },
+  { id: "clicksend", name: "ClickSend", country: "AU", transfer: "check", category: "sms", packages: ["clicksend"], urls: ["rest.clicksend.com"] },
+  { id: "jsonplaceholder", name: "JSONPlaceholder (public test API)", country: "US", transfer: "check", category: "test-api", urls: ["jsonplaceholder.typicode.com"] },
+  { id: "fattureincloud", name: "Fatture in Cloud (TeamSystem)", country: "IT", transfer: "eu", category: "accounting", packages: ["@fattureincloud/fattureincloud-ts-sdk"], urls: ["api-v2.fattureincloud.it"] },
 ];
 
 // The same vendors in other languages: package names in their manifests and the modules code imports.
@@ -89,7 +104,7 @@ const ECO = {
   firebase: { py: ["firebase-admin"], go: ["firebase.google.com/go"], php: ["kreait/firebase-php"], java: ["com.google.firebase:*", "com.google.firebase"], dotnet: ["FirebaseAdmin"] },
   aws: { py: ["boto3", "botocore", "aioboto3"], go: ["github.com/aws/aws-sdk-go", "github.com/aws/aws-sdk-go-v2"], rb: ["aws-sdk*"], php: ["aws/aws-sdk-php"], java: ["software.amazon.awssdk:*", "com.amazonaws:*", "software.amazon.awssdk", "com.amazonaws"], dotnet: ["AWSSDK.*", "Amazon"] },
   mongodb: { py: ["pymongo", "motor", "mongoengine"], go: ["go.mongodb.org/mongo-driver"], rb: ["mongo", "mongoid"], php: ["mongodb/mongodb"], java: ["org.mongodb:*", "com.mongodb"], dotnet: ["MongoDB.Driver", "MongoDB"] },
-  stripe: { py: ["stripe"], go: ["github.com/stripe/stripe-go"], rb: ["stripe"], php: ["stripe/stripe-php"], java: ["com.stripe:stripe-java", "com.stripe"], dotnet: ["Stripe.net", "Stripe"] },
+  stripe: { py: ["stripe"], go: ["github.com/stripe/stripe-go"], rb: ["stripe", "payify"], php: ["stripe/stripe-php"], java: ["com.stripe:stripe-java", "com.stripe"], dotnet: ["Stripe.net", "Stripe"] },
   mollie: { py: ["mollie-api-python", "import:mollie"], php: ["mollie/mollie-api-php", "mollie/laravel-mollie"] },
   paypal: { py: ["paypalrestsdk", "paypal-checkout-serversdk", "import:paypalcheckoutsdk"], php: ["paypal/rest-api-sdk-php", "paypal/paypal-checkout-sdk"], java: ["com.paypal.sdk:*", "com.paypal"], dotnet: ["PayPalCheckoutSdk"] },
   resend: { py: ["resend"], go: ["github.com/resend/resend-go"], rb: ["resend"], php: ["resend/resend-php", "resend/resend-laravel"], java: ["com.resend:*", "com.resend"], dotnet: ["Resend"] },
@@ -115,6 +130,15 @@ const ECO = {
   hubspot: { py: ["hubspot-api-client", "import:hubspot"], php: ["hubspot/api-client"] },
   cloudinary: { py: ["cloudinary"], rb: ["cloudinary"], php: ["cloudinary/cloudinary_php"], java: ["com.cloudinary:*", "com.cloudinary"], dotnet: ["CloudinaryDotNet"] },
   elevenlabs: { py: ["elevenlabs"] },
+  "google-maps": { py: ["googlemaps"], php: ["googlemaps/google-maps-services-php"], java: ["com.google.maps:*", "com.google.maps"], go: ["googlemaps.github.io/maps"] },
+  pusher: { py: ["pusher"], rb: ["pusher"], php: ["pusher/pusher-php-server"], java: ["com.pusher:*", "com.pusher"], dotnet: ["PusherServer"], go: ["github.com/pusher/pusher-http-go"] },
+  telegram: { py: ["python-telegram-bot", "pyTelegramBotAPI", "aiogram", "import:telegram", "import:telebot"], go: ["github.com/go-telegram-bot-api/telegram-bot-api"], php: ["irazasyed/telegram-bot-sdk"] },
+  groq: { py: ["groq", "langchain-groq", "import:groq", "import:langchain_groq"] },
+  langsmith: { py: ["langsmith"] },
+  xero: { py: ["xero-python"], php: ["xeroapi/xero-php-oauth2", "calcinai/xero-php", "webfox/laravel-xero-oauth2"] },
+  clicksend: { php: ["clicksend/clicksend-php"], py: ["clicksend-client"] },
+  heroku: { py: ["django-heroku"] },
+  make: { rb: ["integromat"] },
 };
 for (const v of VENDORS) if (ECO[v.id]) v.eco = ECO[v.id];
 
@@ -136,7 +160,8 @@ export function detectVendors(files, extra = []) {
     const base = f.path.split("/").pop();
     if (base === "package.json") {
       let deps = {};
-      try { const j = JSON.parse(f.text); deps = { ...j.dependencies, ...j.devDependencies }; } catch { /* ignore */ }
+      // Development dependencies (test tools, type packages, a dev-only SDK) are not where users' data goes.
+      try { const j = JSON.parse(f.text); deps = { ...j.dependencies, ...j.peerDependencies }; } catch { /* ignore */ }
       for (const dep of Object.keys(deps)) for (const v of VENDORS_ALL)
         if ((v.packages || []).includes(dep) || (v.prefixes || []).some((p) => dep.startsWith(p))) hit(v, f.path, lineOf(f, `"${dep}"`), `package ${dep}`);
       continue;
@@ -148,11 +173,14 @@ export function detectVendors(files, extra = []) {
       continue;
     }
     if (/\.(md|mdx|txt)$/i.test(f.path)) continue; // documentation is not code
+    // Translations and UI texts mention vendors ("smtp.gmail.com" as a placeholder) without using them.
+    if (/(^|\/)(messages|locales?|i18n|lang|translations?)\/[\w-]+\.(json|ya?ml|po|properties)$/i.test(f.path)) continue;
     const ceco = codeEco(f.path);
     if (ceco) for (const [mod, line] of codeImports(ceco, f)) for (const v of VENDORS) if (ecoMatches(v.eco?.[ceco], ceco, mod, "import")) hit(v, f.path, line, `import ${mod}`);
     // Imports in code, incl. Deno/edge functions: from "x", require("x"), "npm:x", "esm.sh/x"
     if (/\.(m?[jt]sx?|cjs|vue|svelte|astro)$/.test(f.path)) {
       f.lines.forEach((l, i) => {
+        if (/^\s*(\/\/|\*|\/\*)/.test(l)) return; // a commented-out import is not used
         for (const m of l.matchAll(/(?:from\s+|require\(\s*|import\(\s*)["'`](?:npm:|https:\/\/esm\.sh\/|https:\/\/cdn\.skypack\.dev\/)?(@?[\w.-]+(?:\/[\w.-]+)?)(?:@[\w.^~-]+)?[^"'`]*["'`]/g)) {
           const dep = m[1];
           // "import type" only borrows the vendor's types: weaker evidence than code that uses it.
@@ -167,6 +195,18 @@ export function detectVendors(files, extra = []) {
       for (const re of v.code || []) { const i = f.lines.findIndex((l) => re.test(l)); if (i > -1) hit(v, f.path, i + 1, "API call"); }
       if (/^\.env/.test(base)) for (const name of v.env || []) { const ln = lineOf(f, name + "="); if (ln) hit(v, f.path, ln, `env ${name}`); }
     }
+  }
+  // Python, Go, Java and .NET import what they use: a package in the manifest that no file imports is not in use
+  // (Ruby and PHP load packages without imports, so there the manifest stays enough).
+  const importing = new Set(files.map((f) => codeEco(f.path)).filter((e) => e && e !== "rb"));
+  // The same for JavaScript: a package.json entry that no source file imports (and no URL or config shows) is not in use.
+  if (files.some((f) => /\.(m?[jt]sx?|cjs|vue|svelte|astro)$/.test(f.path) && !/\.d\.ts$/.test(f.path))) {
+    for (const [id, v] of found) if (v.evidence.length && v.evidence.every((e) => /^package /.test(e.how) && /(^|\/)package\.json$/.test(e.file))) found.delete(id);
+  }
+  for (const [id, v] of found) {
+    const ev = v.evidence;
+    const manifestOnly = ev.length > 0 && ev.every((e) => /^package /.test(e.how) && ["py", "go", "java", "dotnet"].includes(manifestEco(e.file.split("/").pop())) && importing.has(manifestEco(e.file.split("/").pop())));
+    if (manifestOnly) found.delete(id);
   }
   // The general Google APIs entry only when no specific Google API was recognised.
   if (found.has("google-apis") && ["google-calendar", "google-drive", "gmail", "google-sheets"].some((id) => found.has(id))) found.delete("google-apis");

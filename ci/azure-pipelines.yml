@@ -1,0 +1,25 @@
+# azure-pipelines.yml
+# Scans pull requests; scans and uploads to Veritrail from main. The SARIF file is published as CodeAnalysisLogs,
+# which the "SARIF SAST Scans Tab" extension shows as a Scans tab on the run.
+# Pipeline variable: VERITRAIL_TOKEN (Edit → Variables, "Keep this value secret"). Secret variables must be mapped
+# into env explicitly, as below.
+trigger: [main]
+pr: [main]
+pool:
+  vmImage: ubuntu-latest
+steps:
+  - task: NodeTool@0
+    inputs:
+      versionSpec: "22.x"
+  - script: |
+      UPLOAD=""
+      if [ "$(Build.SourceBranch)" = "refs/heads/main" ]; then UPLOAD="--upload --project $(Build.Repository.Name)"; fi
+      npx --yes veritrail-cli@0.9 scan --no-write --fail-on risk --sarif "$(Build.ArtifactStagingDirectory)/veritrail.sarif" $UPLOAD
+    displayName: Veritrail GDPR scan
+    env:
+      VERITRAIL_TOKEN: $(VERITRAIL_TOKEN)
+  - task: PublishBuildArtifacts@1
+    condition: always()
+    inputs:
+      PathtoPublish: $(Build.ArtifactStagingDirectory)/veritrail.sarif
+      ArtifactName: CodeAnalysisLogs

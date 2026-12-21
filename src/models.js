@@ -54,6 +54,18 @@ function rails(f) {
   return out;
 }
 
+/** Laravel migrations: Schema::create('table', function (Blueprint $table) { $table->string('email'); … }). */
+function laravel(f) {
+  const out = [];
+  for (const m of f.text.matchAll(/Schema::create\(\s*["'](\w+)["']\s*,\s*(?:static\s+)?(?:function\s*\([^)]*\$(\w+)\s*\)|fn\s*\([^)]*\$(\w+)\s*\)\s*=>)/g)) {
+    const v = m[2] || m[3];
+    const body = f.text.slice(m.index, (f.text.indexOf("});", m.index) + 1 || f.text.length));
+    const columns = [...body.matchAll(new RegExp(`\\$${v}->\\w+\\(\\s*["'](\\w+)["']`, "g"))].map((c) => c[1]);
+    if (columns.length) out.push({ name: m[1].toLowerCase(), columns, line: lineAt(f.text, m.index), orm: "laravel" });
+  }
+  return out;
+}
+
 function jpa(f) {
   const at = f.text.search(/@Entity\b/);
   if (at < 0) return [];
@@ -79,7 +91,8 @@ function ef(f, entities) {
   const out = [];
   for (const [cls, prop] of entities) {
     const m = f.text.match(new RegExp(`\\bclass\\s+${cls}\\b[^{]*\\{`));
-    if (!m) continue;
+    // A static class of the same name (error messages, constants) is not the entity.
+    if (!m || /\bstatic\s+(partial\s+)?$/.test(f.text.slice(Math.max(0, m.index - 20), m.index))) continue;
     let depth = 1, i = m.index + m[0].length;
     while (i < f.text.length && depth > 0) { if (f.text[i] === "{") depth++; else if (f.text[i] === "}") depth--; i++; }
     const body = f.text.slice(m.index + m[0].length, i - 1);
@@ -92,14 +105,16 @@ function ef(f, entities) {
 function gorm(f) {
   const out = [];
   for (const m of f.text.matchAll(/type\s+(\w+)\s+struct\s*\{([\s\S]*?)\n\}/g)) {
-    if (!/gorm:"|gorm\.Model/.test(m[2])) continue;
+    if (!/gorm:"(?!-")|gorm\.Model/.test(m[2])) continue;
+    // Request and response shapes (DTOs) describe the same table again; only the model is the table.
+    if (/(DTO|Dto|Request|Response|Input|Payload|Params|Form)$/.test(m[1]) || /(^|\/)(dto|dtos|requests?|responses?)\//i.test(f.path)) continue;
     const columns = [...m[2].matchAll(/^\s*([A-Z]\w*)\s+[\w.*\[\]]+/gm)].map((c) => snake(c[1])).filter((c) => c !== "model");
     out.push({ name: plural(snake(m[1])), columns, line: lineAt(f.text, m.index), orm: "gorm" });
   }
   return out;
 }
 
-/** Tables from data models in Python, Ruby, Java/Kotlin, C# and Go. */
+/** Tables from data models in Python, Ruby, Java/Kotlin, C#, Go and PHP (Laravel migrations). */
 export function parseModels(files) {
   const out = [];
   const entities = efEntities(files);
@@ -110,6 +125,8 @@ export function parseModels(files) {
     else if (/\.(java|kt)$/.test(f.path)) found = jpa(f);
     else if (f.path.endsWith(".cs") && entities.size) found = ef(f, entities);
     else if (f.path.endsWith(".go") && /gorm/.test(f.text)) found = gorm(f);
+    // Laravel migrations, also the .php.stub migrations packages publish; schemas built inside tests are not the app's.
+    else if (/\.php(\.stub)?$/.test(f.path) && /Schema::create\(/.test(f.text) && !/(^|\/)tests?\//i.test(f.path)) found = laravel(f);
     for (const t of found) out.push({ ...t, schema: "public", file: f.path });
   }
   return out;

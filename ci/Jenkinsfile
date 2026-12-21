@@ -1,0 +1,18 @@
+// Jenkinsfile (declarative). Needs Node 20+ on the agent and a "Secret text" credential with id veritrail-token.
+pipeline {
+  agent any
+  stages {
+    stage('Veritrail GDPR scan') {
+      steps {
+        withCredentials([string(credentialsId: 'veritrail-token', variable: 'VERITRAIL_TOKEN')]) {
+          sh '''
+            UPLOAD=""
+            if [ "${BRANCH_NAME:-main}" = "main" ]; then UPLOAD="--upload --project ${JOB_NAME%%/*}"; fi
+            npx --yes veritrail-cli@0.9 scan --no-write --fail-on risk --sarif veritrail.sarif $UPLOAD
+          '''
+        }
+      }
+      post { always { archiveArtifacts artifacts: 'veritrail.sarif', allowEmptyArchive: true } }
+    }
+  }
+}

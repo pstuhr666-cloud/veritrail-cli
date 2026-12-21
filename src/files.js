@@ -57,7 +57,8 @@ function gitignore(root) {
 
 function walk(root, rel) {
   const out = [];
-  for (const name of readdirSync(path.join(root, rel))) {
+  // Sorted, so the same code gives the same privacy.yaml on every machine (file systems list folders in different orders).
+  for (const name of readdirSync(path.join(root, rel)).sort()) {
     if (SKIP_DIRS.has(name)) continue;
     const r = rel ? `${rel}/${name}` : name;
     const st = statSync(path.join(root, r));

@@ -2,14 +2,18 @@
 
 const RULES = [
   ["national_id", /^(cpr|cpr_?nr|cpr_?nummer|ssn|social_security(_number)?|personnummer|person_?nr|personal_?id|national_?id|steuer_?id|steuer_?identifikationsnummer|nir|numero_?secu|insee|bsn|burgerservicenummer|pesel|dni|nie|codice_?fiscale|nif|numero_?contribuinte|nino|ni_?number|national_?insurance(_number)?|ppsn?)$/i, true],
-  ["health", /(health|patient|diagnos|symptom|journal|medical|medic|allerg|treatment|behandling|helbred|gesundheit|sante)/i, true],
+  // "patient" names the person (a patient_id, a Patient table), not their health: diagnosis, symptoms and records are.
+  ["health", /(health|patient_?(record|note|history|chart|file|data|condition)|diagnos|symptom|journal|medical|medic|allerg|treatment|behandling|helbred|gesundheit|sante|blood_?(group|type)|prescription|medication)/i, true],
+  // A reference to a patient is personal data; it becomes health data in a medical record (see medicalContext).
+  ["patient_ref", /^patients?(_\w+)?$/i],
   ["ip_address", /^(ip|ip_?address|remote_?addr|user_?agent)$/i],
   ["email", /(^|_)(e_?mail|mail|email_address|contact_email|invoice_email)$/i],
   ["phone", /(phone|mobile|tlf|telefon|telephone|handy|portable)/i],
   ["name", /^(name|full_?name|first_?name|last_?name|given_?name|family_?name|display_?name|navn|fornavn|efternavn|vorname|nachname|nom|prenom|contact_?name|customer_?name)$/i],
   ["address", /(address|adresse|street|postcode|post_?code|zip|postal|city_and_zip|anschrift)/i],
   ["birth_date", /(birth|dob|fodsel|fødsel|geburt|naissance)/i],
-  ["location", /^(lat|latitude|lng|lon|longitude|geo|location|coords?)$/i],
+  // A free-text "location" (a city, a clinic area) is not a position; coordinates are.
+  ["location", /^(lat|latitude|lng|lon|longitude|geo|geo_?location|coords?|coordinates|geo_?point)$|_(lat|latitude|lng|lon|long|longitude|coords?)$/i],
   ["financial", /(iban|account_?number|kontonummer|card_?number|bank_?account|salary|loen|løn|gehalt)/i],
   ["credentials", /^(password|passwd|pwd|password_?hash)$/i],
   // Special categories (GDPR Art. 9), besides health above.

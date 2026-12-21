@@ -1,0 +1,14 @@
+# .gitlab-ci.yml (or include it from there)
+# Scans every pipeline; uploads to Veritrail only from the default branch.
+# CI/CD variable: VERITRAIL_TOKEN (Settings → CI/CD → Variables, masked and protected).
+veritrail:
+  image: node:22
+  variables:
+    VERITRAIL_PROJECT: $CI_PROJECT_PATH_SLUG
+  script:
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && [ -n "$VERITRAIL_TOKEN" ]; then UPLOAD="--upload"; fi
+      npx --yes veritrail-cli@0.9 scan --no-write --fail-on risk --sarif gl-veritrail.sarif $UPLOAD
+  artifacts:
+    when: always
+    paths: [gl-veritrail.sarif]

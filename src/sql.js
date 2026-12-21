@@ -56,7 +56,15 @@ export function parseSql(files) {
   const out = [];
   for (const tb of tables.values()) {
     let fields = tb.columns.map((c) => ({ column: c, pii: classifyField(c) })).filter((x) => x.pii);
-    const personTable = isPersonObject(tb.name) || /^(.*_)?(user|customer|patient|member|profile|applicant|employee|lead|contact|booking|candidate)s?$/.test(tb.name);
+    // A pivot or framework table (role_user, password_resets, sessions, jobs) is not its own record of people.
+    const FRAMEWORK = /^(password_resets?|password_reset_tokens|sessions|failed_jobs|jobs|job_batches|cache|cache_locks|migrations|personal_access_tokens|oauth_\w+|telescope_\w+)$/;
+    const onlyIds = tb.columns.every((c) => /^(id|uuid|\w+_id|created_at|updated_at|deleted_at)$/i.test(String(c).replace(/["`']/g, "")));
+    const personTable = !FRAMEWORK.test(tb.name) && !onlyIds && (isPersonObject(tb.name) || /^(.*_)?(user|customer|patient|member|profile|applicant|employee|lead|contact|booking|candidate)s?$/.test(tb.name));
+    // A business, place or money record (a hotel, a company account, a transaction): its name, phone, address and
+    // coordinates belong to the business, not to a person.
+    const BUSINESS = /^(.*_)?(hotels?|companies|company|organi[sz]ations?|accounts?|branches?|stores?|shops?|clinics?|salons?|venues?|rooms?|properties|property|products?|items?|categories|category|transactions?|incomes?|expenses?|invoices?|suppliers?|vendors?|departments?|specialit(y|ies)|services?)$/;
+    if (FRAMEWORK.test(tb.name) || onlyIds) fields.length = 0;
+    else if (BUSINESS.test(tb.name) && !personTable) fields = fields.filter((x) => !["name", "address", "phone", "location"].includes(x.pii.category));
     // A bare "name" column only counts when the table is about people or holds other personal fields.
     if (!personTable && fields.every((x) => x.pii.category === "name")) fields = [];
     const financial = /^(.*_)?(transactions?|payments?|posteringer|bank_?lines?|statements?)$/.test(tb.name);

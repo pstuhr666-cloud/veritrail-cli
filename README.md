@@ -3,7 +3,7 @@
 Scan a code base for personal data flows and write `privacy.yaml` – the GDPR data map as code.
 Made for apps built with AI tools (Lovable, Bolt, Cursor, Claude Code, Copilot) and by hand.
 
-- **Runs locally.** Your code never leaves your machine. No account, no network calls.
+- **Runs locally.** Your code never leaves your machine. No account, no network calls – unless you add `--upload` (then only the findings and the data map are sent, see below).
 - **No dependencies.** Node 20 or newer.
 - **Built for CI.** Exit code 1 when there are findings at or above `--fail-on`. JSON and SARIF output.
 - **Deterministic.** Rule-based, no AI: the same commit gives the same findings. A few hundred files take well under a second.
@@ -16,6 +16,8 @@ npx veritrail-cli scan --sarif out.sarif  # SARIF 2.1.0 for GitHub code scanning
 npx veritrail-cli scan --no-write      # do not write privacy.yaml
 npx veritrail-cli scan --fail-on warn  # fail the build on warnings too (default: risk; or never)
 npx veritrail-cli scan --show-ignored  # list findings ignored with veritrail-ignore or in privacy.yaml
+npx veritrail-cli scan --upload --project my-app  # send the result to a Veritrail CLI project (token in VERITRAIL_TOKEN)
+npx veritrail-cli scan --upload --project my-app --dry-run  # print what --upload would send, send nothing
 npx veritrail-cli explain VT-RLS-001   # why a rule matters and how to fix it
 npx veritrail-cli rules                # all rules
 ```
@@ -96,34 +98,47 @@ vendors:
 
 ## In CI
 
+**GitHub Actions** – findings in the Security tab (code scanning):
+
 ```yaml
-# .github/workflows/veritrail.yml – findings in the Security tab
+# .github/workflows/veritrail.yml
 name: veritrail
-on: [pull_request, push]
+on: [push, pull_request]
 permissions: { contents: read, security-events: write }
 jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: npx veritrail-cli@latest scan --no-write --sarif veritrail.sarif --fail-on risk
-      - uses: github/codeql-action/upload-sarif@v3
-        if: always()
-        with: { sarif_file: veritrail.sarif, category: veritrail }
+      - uses: actions/checkout@v7
+      - uses: pstuhr666-cloud/veritrail-cli@v0.9.0
+        with:
+          fail-on: risk            # risk, warn or never
+          # project: my-app        # optional: upload to Veritrail (see below)
+          # token: ${{ secrets.VERITRAIL_TOKEN }}
 ```
 
-```yaml
-# .gitlab-ci.yml
-veritrail:
-  image: node:22
-  script:
-    - npx veritrail-cli@latest scan --no-write --json --fail-on risk > veritrail.json
-  artifacts: { when: always, paths: [veritrail.json] }
+Ready-made pipelines for other CIs are in [`ci/`](ci/): [GitLab](ci/gitlab-ci.yml), [Bitbucket Pipelines](ci/bitbucket-pipelines.yml), [Azure Pipelines](ci/azure-pipelines.yml), [Jenkins](ci/Jenkinsfile) and the [GitHub workflow](ci/github-actions.yml). Each scans every pipeline and uploads only from the default branch. In any other CI:
+
+```bash
+npx --yes veritrail-cli@0.9 scan --no-write --fail-on risk --sarif veritrail.sarif
 ```
 
-Exit codes: `0` nothing at or above `--fail-on`, `1` findings, `2` unknown command or rule.
+Exit codes: `0` nothing at or above `--fail-on`, `1` findings, `2` unknown command or rule, `3` the upload failed.
+
+## Upload to Veritrail (any CI, any Git host)
+
+Repositories on GitHub and GitLab can be connected to [Veritrail](https://veritrail.eu) directly. For code anywhere else – Bitbucket, Azure DevOps, Jenkins, a self-hosted Git, or no repository – the CLI scans where the code is and uploads the result to a **CLI project**. Monitoring, notifications, webhooks and handover proofs then work as for a connected repository.
+
+```bash
+export VERITRAIL_TOKEN=vt_pat_…          # Settings → API and AI connection; a CI secret, never in the repository
+npx veritrail-cli scan --no-write --upload --project my-app
+```
+
+- `--project` (or `VERITRAIL_PROJECT`) is the CLI project's name – a new name creates the project – or a project id. Letters, digits and `. _ - /`; other characters become `-`.
+- **What is sent:** the findings (rule, title, file path and line), the data map (vendors with the files they were found in, tables and columns with personal data, uploads) and `privacy.yaml`, plus the commit, branch and CI name. **Not sent:** your code. `--dry-run` prints the exact body instead of sending it.
+- The token is read from `VERITRAIL_TOKEN` only, never from a flag, so it stays out of logs and shell history.
+- Upload from your default branch only, so monitoring follows what is released; scan pull requests without `--upload`.
+- The scan runs on your side, so the proof says so: its scanner line reads "Veritrail <version> (CLI)".
 
 ## Limits
 

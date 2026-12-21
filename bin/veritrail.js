@@ -6,12 +6,13 @@ import { RULES } from "../src/rules.js";
 import { readHuman, sameButDate } from "../src/privacy-yaml.js";
 import { VERSION, scanFiles } from "../src/scan.js";
 import { toSarif } from "../src/sarif.js";
+import { apiBase, detectCi, detectGit, projectName, upload, uploadBody } from "../lib/upload.js";
 
 const args = process.argv.slice(2);
-const cmd = args[0] && !args[0].startsWith("-") ? args.shift() : "scan";
+const cmd = args[0] && !args[0].startsWith("-") ? args.shift() : args.includes("--help") || args.includes("-h") ? "help" : "scan";
 const flag = (n) => args.includes(n);
 const opt = (n, d) => { const i = args.indexOf(n); return i > -1 && args[i + 1] ? args[i + 1] : d; };
-const tty = process.stdout.isTTY && !flag("--json") && opt("--sarif") !== "-";
+const tty = process.stdout.isTTY && !flag("--json") && opt("--sarif") !== "-" && !(flag("--upload") && flag("--dry-run"));
 const c = (code, s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : s);
 const SEV = { risk: ["31", "✗ risk"], warn: ["33", "! warn"], info: ["36", "· info"] };
 
@@ -22,9 +23,10 @@ if (cmd === "explain") {
   process.exit(0);
 }
 if (cmd === "rules") { for (const [id, r] of Object.entries(RULES)) console.log(`${id.padEnd(13)} ${r.severity.padEnd(5)} ${r.title}`); process.exit(0); }
-if (cmd !== "scan") { console.log("Usage: npx veritrail-cli scan [dir] [--json] [--sarif <file>|-] [--no-write] [--fail-on risk|warn|never] [--show-ignored]\n       npx veritrail-cli explain <rule>\n       npx veritrail-cli rules"); process.exit(2); }
+if (cmd !== "scan") { console.log("Usage: npx veritrail-cli scan [dir] [--json] [--sarif <file>|-] [--no-write] [--fail-on risk|warn|never] [--show-ignored]\n                                [--upload --project <name|id>] [--dry-run]\n       npx veritrail-cli explain <rule>\n       npx veritrail-cli rules"); process.exit(cmd === "help" ? 0 : 2); }
 
-const root = path.resolve(args.find((a) => !a.startsWith("-") && a !== opt("--fail-on", "") && a !== opt("--out", "") && a !== opt("--sarif", "")) || ".");
+const valued = ["--fail-on", "--out", "--sarif", "--project"].map((n) => opt(n, "")).filter(Boolean);
+const root = path.resolve(args.find((a) => !a.startsWith("-") && !valued.includes(a)) || ".");
 const started = Date.now();
 const files = readFiles(root, listFiles(root));
 const yamlFile = opt("--out") ? path.resolve(opt("--out")) : path.join(root, "privacy.yaml");
@@ -42,6 +44,7 @@ if (flag("--sarif")) {
 }
 
 if (flag("--sarif") && opt("--sarif") === "-") { /* stdout is the SARIF document */ }
+else if (flag("--upload") && flag("--dry-run")) { /* stdout is the upload body */ }
 else if (flag("--json")) {
   const { yaml, counts, activities, uploads, accounts, ...out } = r;
   console.log(JSON.stringify(out, null, 2));
@@ -64,6 +67,27 @@ else if (flag("--json")) {
   console.log(flag("--no-write") ? "" : `${c("32", "✓")} ${unchanged ? "privacy.yaml unchanged" : "wrote " + path.relative(process.cwd(), yamlFile)}`);
   console.log(c("2", `Run "npx veritrail-cli explain <rule>" for why and how to fix. ${((Date.now() - started) / 1000).toFixed(1)}s`));
 }
+// --upload: the result (never the code) goes to a Veritrail CLI project for monitoring, notifications and proofs.
+// Messages go to stderr, so --json and "--sarif -" stay clean on stdout. Exit code 3 when the upload fails.
+if (flag("--upload")) {
+  const say = (s) => process.stderr.write(s + "\n");
+  const project = projectName(opt("--project") || process.env.VERITRAIL_PROJECT || "");
+  if (!project) { say(`${c("31", "✗")} --upload needs --project <name> (or VERITRAIL_PROJECT): the CLI project in Veritrail, e.g. --project acme-shop. A new name creates the project.`); process.exit(3); }
+  const body = uploadBody(r, { project, ...detectGit(root), ci: detectCi() });
+  if (flag("--dry-run")) {
+    say(`${c("2", "Dry run: this is what --upload would send (nothing was sent).")}`);
+    console.log(JSON.stringify(body, null, 2));
+  } else {
+    try {
+      const res = await upload(body, { token: process.env.VERITRAIL_TOKEN, base: apiBase() });
+      say(`${c("32", "✓")} uploaded to Veritrail${res?.created ? " (new CLI project)" : ""}: ${res?.project?.url ?? ""}`);
+    } catch (e) {
+      say(`${c("31", "✗")} ${e.message}`);
+      process.exit(3);
+    }
+  }
+}
+
 const order = { risk: 0, warn: 1, info: 2 };
 const failOn = opt("--fail-on", "risk");
 const fail = failOn === "never" ? false : r.findings.some((x) => order[x.severity] <= order[failOn]);

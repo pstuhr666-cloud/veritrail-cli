@@ -16,6 +16,8 @@ function fixture() {
   mkdirSync(path.join(dir, "supabase/migrations"), { recursive: true });
   writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "drift", dependencies: { "@supabase/supabase-js": "2", resend: "4" } }, null, 2));
   writeFileSync(path.join(dir, "supabase/migrations/001.sql"), "create table bookings (id uuid primary key, email text, phone text);\nalter table bookings enable row level security;\n");
+  // Users sign in with Supabase Auth, so the app has accounts (and VT-DSR-001 applies).
+  writeFileSync(path.join(dir, "src/db.ts"), "import { createClient } from \"@supabase/supabase-js\";\nexport const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY);\nexport const me = () => sb.auth.getUser();\n");
   writeFileSync(path.join(dir, "src/mail.ts"), "// veritrail-ignore VT-VEN-001: SCCs signed with Resend\nimport { Resend } from \"resend\";\nexport const r = new Resend(process.env.RESEND_API_KEY);\n");
   return dir;
 }
