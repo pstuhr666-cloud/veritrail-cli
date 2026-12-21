@@ -64,6 +64,12 @@ export function parseSql(files) {
     // coordinates belong to the business, not to a person.
     const BUSINESS = /^(.*_)?(hotels?|companies|company|organi[sz]ations?|accounts?|branches?|stores?|shops?|clinics?|salons?|venues?|rooms?|properties|property|products?|items?|categories|category|transactions?|incomes?|expenses?|invoices?|suppliers?|vendors?|departments?|specialit(y|ies)|services?)$/;
     if (FRAMEWORK.test(tb.name) || onlyIds) fields.length = 0;
+    // Chats with an AI or between people: the text people write is personal data, whatever the column is called.
+    const CONVERSATION = /^(.*_)?(messages?|chats?|chat_messages|chat_history|conversations?|threads?|prompts?|completions?|transcripts?|memories|memory)$/i;
+    if (CONVERSATION.test(tb.name) && !onlyIds) {
+      const text = tb.columns.find((c) => /^(content|message|text|body|prompt|response|answer|question|transcript|input|output|messages)$/i.test(String(c).replace(/["`']/g, "")));
+      if (text && !fields.some((x) => x.column === text)) fields.push({ column: text, pii: { category: "conversation_text", special: false } });
+    }
     else if (BUSINESS.test(tb.name) && !personTable) fields = fields.filter((x) => !["name", "address", "phone", "location"].includes(x.pii.category));
     // A bare "name" column only counts when the table is about people or holds other personal fields.
     if (!personTable && fields.every((x) => x.pii.category === "name")) fields = [];

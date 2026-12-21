@@ -34,10 +34,10 @@ export const VENDORS = [
   { id: "activecampaign", name: "ActiveCampaign", country: "US", transfer: "check", category: "email", marketing: true, packages: ["@activecampaign/activecampaign-api"], urls: ["api-us1.com"] },
   { id: "twilio", name: "Twilio", country: "US", transfer: "dpf", urls: ["api.twilio.com"], category: "sms", packages: ["twilio"] },
   // AI
-  { id: "openai", name: "OpenAI", country: "US", transfer: "check", category: "ai", packages: ["openai", "@ai-sdk/openai"], prefixes: ["@openai/"], urls: ["api.openai.com"], env: ["OPENAI_API_KEY"] },
-  { id: "anthropic", name: "Anthropic", country: "US", transfer: "check", category: "ai", packages: ["@anthropic-ai/sdk", "@ai-sdk/anthropic"], urls: ["api.anthropic.com"], env: ["ANTHROPIC_API_KEY"] },
-  { id: "google-ai", name: "Google Gemini", country: "US", transfer: "dpf", category: "ai", urls: ["generativelanguage.googleapis.com"], packages: ["@google/generative-ai", "@google/genai", "@ai-sdk/google"], env: ["GEMINI_API_KEY", "GOOGLE_API_KEY"] },
-  { id: "mistral", name: "Mistral AI", country: "FR", transfer: "eu", category: "ai", packages: ["@mistralai/mistralai", "@ai-sdk/mistral"], env: ["MISTRAL_API_KEY"] },
+  { id: "openai", name: "OpenAI", country: "US", transfer: "check", category: "ai", packages: ["openai", "@ai-sdk/openai", "@langchain/openai", "@llamaindex/openai"], prefixes: ["@openai/"], urls: ["api.openai.com"], code: [/\b(ChatOpenAI|OpenAIEmbeddings|OpenAILLM)\s*\(/], env: ["OPENAI_API_KEY"] },
+  { id: "anthropic", name: "Anthropic", country: "US", transfer: "check", category: "ai", packages: ["@anthropic-ai/sdk", "@ai-sdk/anthropic", "@langchain/anthropic", "@llamaindex/anthropic"], urls: ["api.anthropic.com"], env: ["ANTHROPIC_API_KEY"] },
+  { id: "google-ai", name: "Google Gemini", country: "US", transfer: "dpf", category: "ai", urls: ["generativelanguage.googleapis.com"], packages: ["@google/generative-ai", "@google/genai", "@ai-sdk/google", "@langchain/google-genai"], env: ["GEMINI_API_KEY", "GOOGLE_API_KEY"] },
+  { id: "mistral", name: "Mistral AI", country: "FR", transfer: "eu", category: "ai", urls: ["api.mistral.ai"], packages: ["@mistralai/mistralai", "@ai-sdk/mistral", "@langchain/mistralai"], env: ["MISTRAL_API_KEY"] },
   // Google Workspace APIs (one entry per API when the code shows which; otherwise the general one)
   { id: "google-calendar", name: "Google Calendar", country: "US", transfer: "dpf", category: "productivity", packages: ["@googleapis/calendar"], code: [/google\.calendar\(/, /googleapis\.com\/calendar\//] },
   { id: "google-drive", name: "Google Drive", country: "US", transfer: "dpf", category: "productivity", packages: ["@googleapis/drive"], code: [/google\.drive\(/, /googleapis\.com\/(upload\/)?drive\//] },
@@ -50,7 +50,7 @@ export const VENDORS = [
   // Spreadsheets and no-code stores
   { id: "google-sheets", name: "Google Sheets", country: "US", transfer: "dpf", category: "spreadsheet", packages: ["google-spreadsheet"], code: [/sheets\.spreadsheets\.values\.(append|update|batchUpdate)/, /google\.sheets\(/] },
   { id: "airtable", name: "Airtable", country: "US", transfer: "check", category: "spreadsheet", packages: ["airtable"], urls: ["api.airtable.com"] },
-  { id: "notion", name: "Notion", country: "US", transfer: "check", category: "spreadsheet", packages: ["@notionhq/client"] },
+  { id: "notion", name: "Notion", country: "US", transfer: "check", category: "spreadsheet", packages: ["@notionhq/client"], urls: ["api.notion.com"] },
   // Auth
   { id: "clerk", name: "Clerk", country: "US", transfer: "check", category: "auth", prefixes: ["@clerk/"] },
   { id: "auth0", name: "Auth0 (Okta)", country: "US", transfer: "check", category: "auth", packages: ["@auth0/nextjs-auth0", "auth0", "@auth0/auth0-react"] },
@@ -80,10 +80,38 @@ export const VENDORS = [
   { id: "emailjs", name: "EmailJS", country: "check", transfer: "check", category: "email", packages: ["@emailjs/browser", "emailjs-com"], urls: ["api.emailjs.com"] },
   { id: "gravatar", name: "Gravatar (Automattic)", country: "US", transfer: "check", category: "avatars", urls: ["gravatar.com/avatar"] },
   { id: "dicebear", name: "DiceBear API", country: "DE", transfer: "eu", category: "avatars", urls: ["api.dicebear.com"] },
+  // AI platforms, gateways and model hosts (December 2026)
+  { id: "bedrock", name: "AWS Bedrock", country: "US (EU regions available)", transfer: "dpf", category: "ai", packages: ["@aws-sdk/client-bedrock-runtime", "@aws-sdk/client-bedrock-agent-runtime", "@ai-sdk/amazon-bedrock", "@langchain/aws"], code: [/bedrock-runtime|BedrockRuntime|ChatBedrock|BedrockChat/] },
+  { id: "azure-openai", name: "Azure OpenAI (Microsoft)", country: "region of the Azure resource", transfer: "dpf", category: "ai", packages: ["@azure/openai", "@ai-sdk/azure"], urls: [".openai.azure.com"], code: [/\bAzureOpenAI\b|AzureChatOpenAI|AzureOpenAIClient/], env: ["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"] },
+  { id: "vertex-ai", name: "Google Vertex AI", country: "region of the Google Cloud project", transfer: "dpf", category: "ai", packages: ["@google-cloud/vertexai", "@ai-sdk/google-vertex", "@langchain/google-vertexai"], urls: ["aiplatform.googleapis.com"] },
+  { id: "openrouter", name: "OpenRouter", country: "US (forwards to model providers)", transfer: "check", category: "ai", packages: ["@openrouter/ai-sdk-provider"], urls: ["openrouter.ai/api"], env: ["OPENROUTER_API_KEY"] },
+  { id: "together", name: "Together AI", country: "US", transfer: "check", category: "ai", packages: ["together-ai", "@ai-sdk/togetherai"], urls: ["api.together.xyz", "api.together.ai"], env: ["TOGETHER_API_KEY"] },
+  { id: "replicate", name: "Replicate", country: "US", transfer: "check", category: "ai", packages: ["replicate"], urls: ["api.replicate.com"], env: ["REPLICATE_API_TOKEN"] },
+  { id: "huggingface", name: "Hugging Face (Inference)", country: "US", transfer: "check", category: "ai", packages: ["@huggingface/inference"], urls: ["api-inference.huggingface.co", "router.huggingface.co", ".endpoints.huggingface.cloud"], code: [/\bInferenceClient\s*\(|HuggingFaceEndpoint\s*\(|HuggingFaceInference(Embeddings)?\s*\(/] },
+  { id: "perplexity", name: "Perplexity", country: "US", transfer: "check", category: "ai", packages: ["@ai-sdk/perplexity"], urls: ["api.perplexity.ai"], env: ["PERPLEXITY_API_KEY"] },
+  { id: "deepseek", name: "DeepSeek", country: "CN", transfer: "check", category: "ai", packages: ["@ai-sdk/deepseek"], urls: ["api.deepseek.com"], env: ["DEEPSEEK_API_KEY"] },
+  { id: "xai", name: "xAI (Grok)", country: "US", transfer: "check", category: "ai", packages: ["@ai-sdk/xai"], urls: ["api.x.ai"], env: ["XAI_API_KEY"] },
+  { id: "cohere", name: "Cohere", country: "CA/US", transfer: "check", category: "ai", packages: ["cohere-ai", "@ai-sdk/cohere", "@langchain/cohere"], urls: ["api.cohere.ai", "api.cohere.com"], env: ["COHERE_API_KEY"] },
+  { id: "fireworks", name: "Fireworks AI", country: "US", transfer: "check", category: "ai", packages: ["@ai-sdk/fireworks"], urls: ["api.fireworks.ai"], env: ["FIREWORKS_API_KEY"] },
+  { id: "litellm", name: "LiteLLM (routes to the provider of the chosen model)", country: "provider of the chosen model", transfer: "check", category: "ai", code: [/\blitellm\.(a?completion|embedding)\s*\(|from\s+litellm\s+import\s+[\w, ]*\b(a?completion|embedding)\b/] },
+  { id: "ollama", name: "Ollama (local models)", country: "your own machine or server", transfer: "self-hosted", category: "ai", packages: ["ollama", "ollama-ai-provider", "@langchain/ollama"], urls: ["localhost:11434", "127.0.0.1:11434"] },
+  // Voice
+  { id: "deepgram", name: "Deepgram", country: "US", transfer: "check", category: "ai", packages: ["@deepgram/sdk"], urls: ["api.deepgram.com"], env: ["DEEPGRAM_API_KEY"] },
+  { id: "assemblyai", name: "AssemblyAI", country: "US (EU endpoint available)", transfer: "check", category: "ai", packages: ["assemblyai"], urls: ["api.assemblyai.com"], env: ["ASSEMBLYAI_API_KEY"] },
+  { id: "vapi", name: "Vapi", country: "US", transfer: "check", category: "ai", packages: ["@vapi-ai/web", "@vapi-ai/server-sdk"], urls: ["api.vapi.ai"], env: ["VAPI_API_KEY"] },
+  // Vector databases: embeddings of people's text are personal data too
+  { id: "pinecone", name: "Pinecone", country: "US (EU region available)", transfer: "check", category: "vector", packages: ["@pinecone-database/pinecone", "@langchain/pinecone"], urls: [".pinecone.io"], env: ["PINECONE_API_KEY"] },
+  { id: "weaviate", name: "Weaviate", country: "self-hosted or Weaviate Cloud (region chosen)", transfer: "check", category: "vector", packages: ["weaviate-client", "weaviate-ts-client", "@langchain/weaviate"], urls: [".weaviate.cloud", ".weaviate.network"] },
+  { id: "qdrant", name: "Qdrant", country: "self-hosted or Qdrant Cloud (region chosen)", transfer: "check", category: "vector", packages: ["@qdrant/js-client-rest", "@langchain/qdrant"], urls: [".cloud.qdrant.io"] },
+  { id: "chroma", name: "Chroma Cloud", country: "US", transfer: "check", category: "vector", urls: ["api.trychroma.com"] },
+  // LLM observability: these keep whole prompts and answers
+  { id: "langfuse", name: "Langfuse (EU cloud)", country: "DE", transfer: "eu", category: "monitoring", packages: ["langfuse", "langfuse-node", "langfuse-langchain", "@langfuse/tracing", "@langfuse/otel"], urls: ["cloud.langfuse.com"], env: ["LANGFUSE_SECRET_KEY"] },
+  { id: "langfuse-us", name: "Langfuse (US cloud)", country: "US", transfer: "check", category: "monitoring", urls: ["us.cloud.langfuse.com"] },
+  { id: "helicone", name: "Helicone", country: "US", transfer: "check", category: "monitoring", packages: ["@helicone/helicone"], urls: ["oai.helicone.ai", "anthropic.helicone.ai", "gateway.helicone.ai"], env: ["HELICONE_API_KEY"] },
   // Maps, messaging, realtime and more (added December 2026 from the answer-key review)
   { id: "google-maps", name: "Google Maps Platform", country: "US", transfer: "dpf", category: "maps", urls: ["maps.googleapis.com"], packages: ["@googlemaps/js-api-loader", "@react-google-maps/api", "@vis.gl/react-google-maps", "@googlemaps/google-maps-services-js", "google-map-react"] },
   { id: "pusher", name: "Pusher", country: "UK (EU cluster available)", transfer: "check", category: "realtime", packages: ["pusher", "pusher-js"], urls: ["pusherapp.com"] },
-  { id: "whatsapp", name: "WhatsApp Business (Meta)", country: "IE/US", transfer: "dpf", category: "messaging", packages: ["whatsapp-web.js", "@whiskeysockets/baileys"], urls: ["waba.360dialog.io", "waba-v2.360dialog.io", "api.whatsapp.com", "graph.facebook.com/v"] },
+  { id: "whatsapp", name: "WhatsApp Business (Meta)", country: "IE/US", transfer: "dpf", category: "messaging", packages: ["whatsapp-web.js", "@whiskeysockets/baileys"], urls: ["waba.360dialog.io", "waba-v2.360dialog.io", "api.whatsapp.com", "graph.facebook.com/v"], code: [/["'`]whatsapp:\+?\d*/] },
   { id: "telegram", name: "Telegram", country: "AE", transfer: "check", category: "messaging", packages: ["node-telegram-bot-api", "telegraf", "grammy"], urls: ["api.telegram.org"] },
   { id: "viber", name: "Rakuten Viber", country: "LU", transfer: "eu", category: "messaging", packages: ["viber-bot"], urls: ["chatapi.viber.com"] },
   { id: "groq", name: "Groq", country: "US", transfer: "check", category: "ai", packages: ["groq-sdk", "@ai-sdk/groq"], urls: ["api.groq.com"], env: ["GROQ_API_KEY"] },
@@ -94,6 +122,8 @@ export const VENDORS = [
   { id: "xero", name: "Xero", country: "NZ/US", transfer: "check", category: "accounting", packages: ["xero-node"], urls: ["api.xero.com"] },
   { id: "clicksend", name: "ClickSend", country: "AU", transfer: "check", category: "sms", packages: ["clicksend"], urls: ["rest.clicksend.com"] },
   { id: "jsonplaceholder", name: "JSONPlaceholder (public test API)", country: "US", transfer: "check", category: "test-api", urls: ["jsonplaceholder.typicode.com"] },
+  { id: "bytescale", name: "Bytescale", country: "UK", transfer: "check", category: "storage", packages: ["@bytescale/sdk", "@bytescale/upload-widget", "@bytescale/upload-widget-react"], urls: ["upload.bytescale.com", "api.bytescale.com"] },
+  { id: "tilores", name: "Tilores", country: "DE", transfer: "eu", category: "crm", urls: ["api.tilores.io", "saas-umgegerbe-dev.tilores.io"], packages: ["@tilores/sdk"] },
   { id: "fattureincloud", name: "Fatture in Cloud (TeamSystem)", country: "IT", transfer: "eu", category: "accounting", packages: ["@fattureincloud/fattureincloud-ts-sdk"], urls: ["api-v2.fattureincloud.it"] },
 ];
 
@@ -114,10 +144,27 @@ const ECO = {
   brevo: { py: ["brevo-python", "sib-api-v3-sdk"], php: ["getbrevo/brevo-php", "sendinblue/api-v3-sdk"] },
   mailchimp: { py: ["mailchimp-marketing", "mailchimp3"], php: ["mailchimp/marketing"] },
   twilio: { py: ["twilio"], go: ["github.com/twilio/twilio-go"], rb: ["twilio-ruby"], php: ["twilio/sdk"], java: ["com.twilio.sdk:*", "com.twilio"], dotnet: ["Twilio"] },
-  openai: { py: ["openai"], go: ["github.com/openai/openai-go", "github.com/sashabaranov/go-openai"], rb: ["ruby-openai", "openai"], php: ["openai-php/client", "openai-php/laravel"], java: ["com.openai:*", "com.openai"], dotnet: ["OpenAI"] },
-  anthropic: { py: ["anthropic"], go: ["github.com/anthropics/anthropic-sdk-go"], rb: ["anthropic"], java: ["com.anthropic:*", "com.anthropic"], dotnet: ["Anthropic"] },
-  "google-ai": { py: ["google-generativeai", "google-genai", "import:google.generativeai", "import:google.genai"], go: ["github.com/google/generative-ai-go", "google.golang.org/genai"], java: ["com.google.genai:*", "com.google.genai"] },
-  mistral: { py: ["mistralai"] },
+  openai: { py: ["openai", "langchain-openai", "import:langchain_openai", "llama-index-llms-openai"], go: ["github.com/openai/openai-go", "github.com/sashabaranov/go-openai"], rb: ["ruby-openai", "openai"], php: ["openai-php/client", "openai-php/laravel"], java: ["com.openai:*", "com.openai"], dotnet: ["OpenAI"] },
+  anthropic: { py: ["anthropic", "langchain-anthropic", "import:langchain_anthropic"], go: ["github.com/anthropics/anthropic-sdk-go"], rb: ["anthropic"], java: ["com.anthropic:*", "com.anthropic"], dotnet: ["Anthropic"] },
+  "google-ai": { py: ["google-generativeai", "google-genai", "import:google.generativeai", "import:google.genai", "langchain-google-genai", "import:langchain_google_genai"], go: ["github.com/google/generative-ai-go", "google.golang.org/genai"], java: ["com.google.genai:*", "com.google.genai"] },
+  mistral: { py: ["mistralai", "langchain-mistralai", "import:langchain_mistralai"] },
+  bedrock: { py: ["langchain-aws", "import:langchain_aws"], java: ["software.amazon.awssdk:bedrockruntime"], dotnet: ["AWSSDK.BedrockRuntime"] },
+  "azure-openai": { py: ["import:openai.lib.azure"], java: ["com.azure:azure-ai-openai"], dotnet: ["Azure.AI.OpenAI"] },
+  "vertex-ai": { py: ["google-cloud-aiplatform", "langchain-google-vertexai", "import:vertexai", "import:langchain_google_vertexai"], java: ["com.google.cloud:google-cloud-vertexai"], go: ["cloud.google.com/go/vertexai"] },
+  together: { py: ["together", "langchain-together"] },
+  replicate: { py: ["replicate"] },
+  huggingface: { py: [] },
+  cohere: { py: ["cohere", "langchain-cohere"], go: ["github.com/cohere-ai/cohere-go"] },
+  ollama: { py: ["ollama", "langchain-ollama", "import:langchain_ollama"], go: ["github.com/ollama/ollama"] },
+  deepgram: { py: ["deepgram-sdk"], go: ["github.com/deepgram/deepgram-go-sdk"] },
+  assemblyai: { py: ["assemblyai"] },
+  pinecone: { py: ["pinecone", "pinecone-client", "langchain-pinecone"], go: ["github.com/pinecone-io/go-pinecone"] },
+  weaviate: { py: ["weaviate-client"], go: ["github.com/weaviate/weaviate-go-client"] },
+  qdrant: { py: ["qdrant-client", "langchain-qdrant"], go: ["github.com/qdrant/go-client"] },
+  langfuse: { py: ["langfuse"] },
+  helicone: { py: ["helicone"] },
+  litellm: { py: ["litellm"] },
+  tilores: { py: ["tilores", "tilores-langchain", "import:tilores", "import:tilores_langchain"] },
   "google-apis": { py: ["google-api-python-client", "import:googleapiclient"], go: ["google.golang.org/api"], php: ["google/apiclient"], java: ["com.google.api-client:*", "com.google.apis:*"] },
   airtable: { py: ["pyairtable"] },
   notion: { py: ["notion-client"] },
@@ -183,9 +230,10 @@ export function detectVendors(files, extra = []) {
         if (/^\s*(\/\/|\*|\/\*)/.test(l)) return; // a commented-out import is not used
         for (const m of l.matchAll(/(?:from\s+|require\(\s*|import\(\s*)["'`](?:npm:|https:\/\/esm\.sh\/|https:\/\/cdn\.skypack\.dev\/)?(@?[\w.-]+(?:\/[\w.-]+)?)(?:@[\w.^~-]+)?[^"'`]*["'`]/g)) {
           const dep = m[1];
+          const base = dep.startsWith("@") ? dep.split("/").slice(0, 2).join("/") : dep.split("/")[0];
           // "import type" only borrows the vendor's types: weaker evidence than code that uses it.
           const typeOnly = /^\s*import\s+type\b/.test(l);
-          for (const v of VENDORS_ALL) if ((v.packages || []).includes(dep) || (v.prefixes || []).some((p) => dep.startsWith(p))) hit(v, f.path, i + 1, `${typeOnly ? "type import" : "import"} ${dep}`);
+          for (const v of VENDORS_ALL) if ((v.packages || []).includes(dep) || (v.packages || []).includes(base) || (v.prefixes || []).some((p) => dep.startsWith(p))) hit(v, f.path, i + 1, `${typeOnly ? "type import" : "import"} ${dep}`);
         }
       });
     }

@@ -16,6 +16,7 @@ export const RULES = {
   "VT-CPR-001": { severity: "risk", title: "National ID number in code or test data", why: "National ID numbers (CPR, personnummer, BSN, PESEL, Steuer-ID, NIR, DNI/NIE, codice fiscale, NIF, NI number, PPSN, SSN) are specially protected and must not appear in code, fixtures or logs.", fix: "Remove real numbers; use clearly fake ones in tests and never log the field." },
   "VT-SEC-001": { severity: "risk", title: "Secret exposed to the browser or committed", why: "Keys in client code or committed env files give anyone full access – including to all personal data.", fix: "Keep secret keys server-side (no NEXT_PUBLIC_/VITE_ prefix), rotate the exposed key and add env files to .gitignore." },
   "VT-AI-001": { severity: "warn", title: "Data sent to an AI model provider", why: "Whatever goes into a prompt – names, messages, documents – is sent to the provider. That makes the provider a recipient of personal data: it belongs in your records with a DPA, and when it is outside the EU it needs a transfer basis such as the EU-US Data Privacy Framework.", fix: "Record the provider in privacy.yaml with its DPA and transfer basis, prefer an EU region or a zero-retention option, and leave names and other identifiers out of prompts where you can." },
+  "VT-AI-002": { severity: "warn", title: "Personal data turned into embeddings", why: "Embeddings of names, messages or documents about people are personal data too: they sit in a vector store (often a separate vendor), can leak the text they came from, and must be deleted when the person is.", fix: "Store the person's id with each vector, delete their vectors when the account or record is deleted, keep a retention period, and record the vector store in privacy.yaml." },
   "VT-VEN-001": { severity: "warn", title: "Non-EU vendor without a verified transfer basis", why: "Sending personal data to a company outside the EU needs a valid transfer mechanism such as the EU-US Data Privacy Framework or standard contractual clauses.", fix: "Check the vendor on the official DPF list (dataprivacyframework.gov) or sign SCCs, and record the basis in privacy.yaml." },
   "VT-VEN-002": { severity: "warn", title: "Vendor not yet in privacy.yaml", why: "Every recipient of personal data belongs in the record of processing activities.", fix: "Run veritrail scan to update privacy.yaml, then review the vendor entry." },
   "VT-RET-001": { severity: "warn", title: "Personal data with no retention rule", why: "GDPR requires personal data to be deleted when it is no longer needed. Without a deletion job, data is kept forever.", fix: "Schedule deletion, e.g. with pg_cron: select cron.schedule('cleanup', '0 3 * * *', $$delete from <table> where created_at < now() - interval '24 months'$$);" },
@@ -107,8 +108,36 @@ export function personHint(text) {
 }
 const CHILD_WORDS = /\b(child(ren)?|kids?|pupils?|students?|minors?|b[øo]rn|barn|elev(er)?|kinder|schüler|enfants?|élèves?)\b/i;
 
+/**
+ * Personal fields written into a prompt: values interpolated or concatenated into prompt text (messages, content,
+ * prompt, input, contents) in the files that call an AI provider. Returns readable categories (email, name …).
+ */
+const PROMPT_LINE = /\b(content|prompt|messages|contents|input|system|instructions|user_?message|query)\b\s*[:=]|\bf["']|\$\{|\+\s*[A-Za-z_]|\{[a-z_]+\}|\.format\s*\(|PromptTemplate|\.invoke\s*\(\s*\{/;
+function promptFields(aiFiles) {
+  const found = new Set();
+  for (const x of aiFiles) {
+    if (isTestFile(x.path)) continue;
+    x.lines.forEach((l, i) => {
+      if (isComment(l) || !PROMPT_LINE.test(l)) return;
+      const near = x.lines.slice(Math.max(0, i - 6), i + 7).join(" ");
+      if (!/prompt|messages|content|completion|generate|chat|invoke|llm|model/i.test(near)) return;
+      const ids = [...l.matchAll(/\$\{\s*([A-Za-z_][\w.]*)\s*\}|\{\s*([A-Za-z_][\w.]*)\s*\}|#\{\s*([A-Za-z_][\w.]*)\s*\}|\+\s*([A-Za-z_][\w.]*)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? m[4]);
+      // .format(first_name=…), .invoke({"first_name": …}): the template's variables
+      if (/\.format\s*\(|\.invoke\s*\(|PromptTemplate|input_variables/.test(l)) for (const m of l.matchAll(/\b([a-z_]\w*)\s*=(?!=)|["']([a-z_]\w*)["']\s*:/g)) ids.push(m[1] ?? m[2]);
+      for (const id of ids) {
+        const last = snakeCase(id.split(".").pop());
+        if (/_(id|ids|count|length|key)$/.test(last)) continue;
+        const pii = classifyField(last);
+        if (pii && !["credentials", "location", "patient_ref"].includes(pii.category)) found.add(pii.category.replace(/_/g, " "));
+      }
+    });
+  }
+  return [...found];
+}
+
 export function runRules({ files, tables, vendors, existingVendorIds }) {
   const out = [];
+  let embedPeople = false; // set by VT-AI-002: people's text goes into embeddings
   const code = files.filter((x) => CODE.test(x.path));
 
   // VT-REG-001: non-EU regions in config and code
@@ -207,6 +236,18 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const hasCron = files.some((x) => /cron\.schedule|deleteMany\(\s*\{\s*where:\s*\{\s*\w*(created|updated|expires)\w*\s*:\s*\{\s*lt/i.test(x.text));
   const usesSupabase = vendors.some((v) => v.id === "supabase");
 
+  // VT-RET-001: chat history kept by LangChain message histories or in Redis without an expiry
+  for (const x of code) {
+    if (isTestFile(x.path)) continue;
+    let i = x.lines.findIndex((l) => !isComment(l) && /\b(SQL|Redis|Postgres|MongoDB|File|DynamoDB|UpstashRedis|Firestore)ChatMessageHistory\s*\(/.test(l) && !/ttl\s*=/.test(l));
+    let detail = "Chat history is stored with no expiry";
+    if (i < 0 && !/\b(expire|setex|ttl|ex\s*=|EX\b)/i.test(x.text)) {
+      i = x.lines.findIndex((l) => !isComment(l) && /\.(set|rpush|lpush|hset|xadd)\s*\(\s*[^,)]*(chat|history|conversation|messages)/i.test(l));
+      detail = "Chat history is stored in Redis with no expiry";
+    }
+    if (i >= 0) out.push(f("VT-RET-001", x.path, i + 1, `${detail} – what people wrote is kept forever`));
+  }
+
   // VT-SPECIAL-001 / VT-IP-001 / VT-LOC-001 / VT-PWD-001: what the tables hold
   const HASHING = /\b\w*(GeneratePasswordHash|HashPassword|hash_password|hashPassword|PasswordHasher|passwordEncoder|PasswordEncoder|encodePassword)\w*\b|\b(bcrypt|argon2|scrypt|pbkdf2|password_hash\s*\(|hashpw|PasswordHasher|BCrypt|make_password|has_secure_password|Hash::make|passlib|werkzeug\.security|generate_password_hash|hashPassword|crypto\.subtle\.deriveBits)/i;
   const managedAuth = vendors.some((v) => v.category === "auth") || files.some((x) => /\.auth\.(signUp|signInWithPassword|signInWithOtp|signInWithOAuth)|next-auth|@auth\/core|firebase\/auth|getAuth\(/.test(x.text));
@@ -252,6 +293,14 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
     }
   }
 
+  const AI_CALL = /chat\.completions|messages\.create|generateText|streamText|generateContent|\.invoke\s*\(|ChatOpenAI|ChatAnthropic|litellm|\bcompletion\s*\(|ollama\.chat/;
+  // VT-LOG-001: LLM debug output (LangChain set_debug / verbose) writes whole prompts and answers to the log
+  for (const x of code) {
+    if (isTestFile(x.path)) continue;
+    const i = x.lines.findIndex((l) => !isComment(l) && /set_debug\(\s*True\s*\)|langchain\.debug\s*=\s*True|set_verbose\(\s*True\s*\)|\bverbose\s*=\s*True\b|verbose:\s*true\b/.test(l));
+    if (i >= 0 && (AI_CALL.test(x.text) || /AgentExecutor|initialize_agent|create_\w*agent|LLMChain|ConversationChain/.test(x.text))) out.push(f("VT-LOG-001", x.path, i + 1, "LLM debug output is on – whole prompts and answers, with what users wrote, go to the log"));
+  }
+
   // VT-LOG-001: logging calls with personal data
   // Logging calls in JavaScript, Python, Go, Java/Kotlin, C#, Ruby and PHP.
   const LOG = /\b(console\.(log|info|warn|error|debug)|[A-Za-z_]*logger\.(info|warn|warning|error|debug|trace|log|fatal|exception|critical)|log\.(info|warn|error|debug|trace|print|printf|println|fatal|fatalf)|print|println|logging\.(info|warning|error|debug)|fmt\.(print|printf|println|fprintf|fprintln)|slog\.(info|warn|error|debug)|System\.(out|err)\.(println|print|printf)|Console\.(WriteLine|Write)|_?logger\.Log(Information|Warning|Error|Debug|Trace|Critical)|Log\.(Information|Warning|Error|Debug|Verbose|Fatal)|Rails\.logger\.(info|warn|error|debug)|error_log|var_dump|print_r|Log::(info|warning|error|debug))\s*\(|^\s*(puts|p|pp)\s+(?=[\w"'])/i;
@@ -263,6 +312,8 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   for (const x of code) {
     if (isTestFile(x.path)) continue;
     const formContext = /req(uest)?\.body|formData|\.json\(\)|email/i.test(x.text);
+    // In code that talks to a language model, the user's messages and prompts are what people wrote: personal data.
+    const aiFile = AI_CALL.test(x.text);
     const cliOutput = CLI_PATH.test(x.path) || CLI_LIB.test(x.text);
     const bodyFromRequest = /\b(const|let|var)\s+body\s*=\s*(await\s+)?(req|request|c\.req|ctx\.request|event)\b(?!\w)|\{[^}]*\bbody\b[^}]*\}\s*=\s*(req|request|ctx\.request|event)\b|\bbody\s*=\s*(await\s+)?readBody\(/.test(x.text);
     const hits = [];
@@ -302,6 +353,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
         // x.name where x is clearly not a person (a tool, file, package, error …) is not personal data.
         if (last === "name" && parts.length > 1 && /^(tool|file|pkg|package|project|repo|repository|vendor|rule|bucket|table|column|field|event|err|error|e|cmd|command|step|job|task|key|model|route|page|component|module|plugin|feature|env|branch|tag|app|service|product|plan|org|organisation|organization|team|workspace|channel|queue|metric|span|fn|func|handler|action|resource|schema|type|cls|klass)$/i.test(parts[parts.length - 2])) continue;
         if (id === "name" && !formContext) continue;
+        if (aiFile && /^(messages|user_message|prompt|user_prompt|user_input|conversation|chat_history|history|transcript|question|query)$/.test(last)) { hits.push({ line: i + 1, call, id, what: "conversation text sent to an AI model" }); break; }
         const obj = parts.length === 1 && isPersonObject(snakeCase(id));
         const pii = obj ? null : classifyField(last);
         // A variable called body is only the request's body when it was read from the request (not a response or an email body).
@@ -571,7 +623,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
     if (/secret|token|intent|session_?id|csrf|nonce/i.test(key)) return;
     const words = key.split("_").concat(key.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase().split("_"));
     const pii = words.map((w) => classifyField(w)).find(Boolean) || classifyField(key);
-    const person = words.some((w) => isPersonObject(w) || isPersonObject(w + "s")) || /JSON\.stringify\(\s*(user|patient|customer|profile|booking|member|applicant)/i.test(val);
+    const person = /chat|conversation|messages|transcript/i.test(key) || words.some((w) => isPersonObject(w) || isPersonObject(w + "s")) || /JSON\.stringify\(\s*(user|patient|customer|profile|booking|member|applicant)/i.test(val);
     if (((pii && pii.category !== "credentials") || person) && !storeSeen.has(`${x.path}|${m[1]}|${m[2]}`)) {
       storeSeen.add(`${x.path}|${m[1]}|${m[2]}`);
       const finding = f("VT-STORE-001", x.path, i + 1, `${m[1]}Storage key "${m[2]}"${pii ? ` – ${pii.category}` : " – person data"}`);
@@ -593,6 +645,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   });
   for (const [host, h] of byHost) out.push(f("VT-URL-001", h.file, h.line, `${[...h.fields].join(", ")} sent to ${host}${h.n > 1 ? ` (${h.n} places)` : ""}`));
 
+  const GEN = /chat\.completions|responses\.create|messages\.create|generateText|streamText|generateObject|streamObject|generateContent|textToSpeech|text_to_speech|images\.generate|createCompletion|\.generate\(\s*\{|ChatCompletion|\.invoke\s*\(|\.stream\s*\(|\bcompletion\s*\(|\.chat\s*\(/;
   // VT-AI-001: AI providers
   // One finding per AI provider. A missing transfer basis is said here, not repeated as VT-VEN-001.
   for (const v of vendors.filter((v) => v.category === "ai")) {
@@ -605,16 +658,34 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
       for (const x of code) { const i = x.lines.findIndex((l) => re.test(l) && !isComment(l)); if (i >= 0) { used = [{ file: x.path, line: i + 1, how: `uses ${word}` }]; break; } }
     }
     if (!used.length) continue;
-    const people = used.find((e) => handlesPeople(files.find((x) => x.path === e.file)?.text ?? ""));
-    const e = people ?? used[0] ?? inCode(v);
+    used = used.filter((u) => !isTestFile(u.file)).length ? used.filter((u) => !isTestFile(u.file)) : used;
+    const textOf = (u) => files.find((x) => x.path === u.file)?.text ?? "";
+    const people = used.find((u) => handlesPeople(textOf(u)) && GEN.test(textOf(u))) ?? used.find((u) => handlesPeople(textOf(u)));
+    const e = people ?? used.find((u) => GEN.test(textOf(u))) ?? used[0] ?? inCode(v);
+    // A model on your own machine or server (Ollama, vLLM) receives the prompt, but nothing leaves your infrastructure.
+    if (v.transfer === "self-hosted") { out.push({ ...f("VT-AI-001", e.file, e.line, `Prompts go to ${v.name} – runs on your own infrastructure, no transfer to an AI provider`), vendor: v.id, severity: "info" }); continue; }
+    const inPrompt = promptFields(used.map((u) => files.find((x) => x.path === u.file)).filter(Boolean));
     const parts = [`Prompts go to ${where(v)}`];
+    if (inPrompt.length) parts.push(`personal fields in the prompt: ${inPrompt.join(", ")}`);
     if (kids.length) parts.push("may include data about children");
     if (v.transfer === "check") parts.push("transfer basis not verified");
-    if (!people && !kids.length) parts.push("no personal data seen in the code that calls it");
+    if (!people && !kids.length && !inPrompt.length) parts.push("no personal data seen in the code that calls it");
     const finding = { ...f("VT-AI-001", e.file, e.line, parts.join(" · ")), vendor: v.id };
-    if (!people && !kids.length) finding.severity = "info";
+    if (!people && !kids.length && !inPrompt.length) finding.severity = "info";
+    // National ID numbers or health data in a prompt to a provider: fix before real users arrive.
+    if (inPrompt.some((c) => c === "national id" || c === "health")) finding.severity = "risk";
     out.push(finding);
   }
+
+  // VT-AI-002: text about people turned into embeddings (RAG, semantic search, memory)
+  const EMBED = /embeddings\.create|\.embed(Query|Documents|Content|dings|Many)?\s*\(|createEmbeddings?\b|OpenAIEmbeddings|CohereEmbeddings|BedrockEmbeddings|VertexAIEmbeddings|HuggingFaceEmbeddings|GoogleGenerativeAIEmbeddings|OllamaEmbeddings|\b\w+Embeddings\s*\(|SentenceTransformer\(|\.(from_documents|fromDocuments|add_documents|addDocuments|add_texts|addTexts)\s*\(/;
+  const vectorStores = vendors.filter((v) => v.category === "vector").map((v) => v.name);
+  const CHATTY = /chat_?history|conversation|\bmessages?\b|memory|transcript|user_?input|user_?message|uploaded|upload/i;
+  // Stored, not only computed: embedding a user's question to search a knowledge base keeps nothing (that call is VT-AI-001).
+  const STORE_VEC = /\.(upsert|add|add_documents|addDocuments|add_texts|addTexts|from_documents|fromDocuments|from_texts|fromTexts|insert|insertMany|upsertMany|index_documents)\s*\(|\.points\.upsert|data\.insert/;
+  const embedAt = code.filter((x) => !isTestFile(x.path) && (handlesPeople(x.text) || (CHATTY.test(x.text) && !/knowledge|faq|product|catalog|(^|\/)docs?\//i.test(x.path))) && STORE_VEC.test(x.text)).map((x) => ({ x, i: x.lines.findIndex((l) => EMBED.test(l) && !isComment(l)) })).find((y) => y.i > -1);
+  embedPeople = Boolean(embedAt);
+  if (embedAt) out.push(f("VT-AI-002", embedAt.x.path, embedAt.i + 1, `Text about people is embedded${vectorStores.length ? ` and stored in ${vectorStores.join(", ")}` : ""}`));
 
   // VT-FONT-001: third-party requests in pages
   for (const v of vendors.filter((v) => v.category === "fonts" || v.category === "tracking")) {
@@ -625,6 +696,8 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   // VT-VEN-001 / VT-VEN-002
   for (const v of vendors.filter((v) => !["fonts", "tracking"].includes(v.category))) {
     // `vendor` lets the app match a finding to the DPA decision recorded for that vendor.
+    // A vector store that only holds documentation or a knowledge base receives no personal data.
+    if (v.category === "vector" && !embedPeople && !v.evidence.some((e) => handlesPeople(files.find((x) => x.path === e.file)?.text ?? ""))) continue;
     if (v.transfer === "check" && v.category !== "ai") out.push({ ...f("VT-VEN-001", inCode(v).file, inCode(v).line, `${v.name} – ${v.country}`), vendor: v.id });
     if (existingVendorIds && !existingVendorIds.has(v.id)) out.push({ ...f("VT-VEN-002", v.evidence[0].file, v.evidence[0].line, v.name), vendor: v.id });
   }
@@ -658,7 +731,6 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
 
   // VT-AIACT-001: generative AI in the product (AI Act art. 50 transparency)
   const ai = vendors.filter((v) => v.category === "ai");
-  const GEN = /chat\.completions|responses\.create|messages\.create|generateText|streamText|generateObject|streamObject|generateContent|textToSpeech|text_to_speech|images\.generate|createCompletion|\.generate\(\s*\{|ChatCompletion/;
   const genAt = code.filter((x) => !isTestFile(x.path)).map((x) => ({ x, i: x.lines.findIndex((l) => GEN.test(l) && !isComment(l)) })).find((y) => y.i > -1);
   if (ai.length && genAt) out.push(f("VT-AIACT-001", genAt.x.path, genAt.i + 1, `${ai.map((v) => v.name).join(", ")} generates content for users`));
   const EXPORT = /export_?(user|account|my|personal)?_?data|exportMyData|downloadMyData|download_my_data|data_?export|getMyData|get_my_data|takeout|gdpr_?export|portability|exportAccount/i;
@@ -696,6 +768,10 @@ const ERASE = {
   auth0: ["user", /users\.delete\b|management[\s\S]{0,60}deleteUser/i],
   cloudinary: ["uploaded files", /uploader\.destroy|delete_resources|deleteResources/i],
   uploadthing: ["uploaded files", /deleteFiles/i],
+  pinecone: ["embeddings", /\.(deleteOne|deleteMany|deleteAll)\s*\(|index[\s\S]{0,40}\.delete\s*\(/i],
+  qdrant: ["embeddings", /\.delete\s*\(\s*["'`]?\w*["'`]?\s*,?\s*\{[\s\S]{0,40}(points|filter)|delete_points|\.points\.delete/i],
+  weaviate: ["embeddings", /deleteById|deleteMany|\.data\.deleter|data\.delete/i],
+  langfuse: ["traces with prompts and answers", /traces?\.delete|deleteTraces?|\/api\/public\/traces[\s\S]{0,60}DELETE/i],
 };
 export function erasureMap(files, vendors) {
   // Example code in files marked "veritrail-ignore-file VT-…: reason" proves nothing about the real deletion.
