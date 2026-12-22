@@ -40,6 +40,19 @@ export const RULES = {
   "VT-DSR-001": { severity: "info", title: "No account deletion path found", why: "Users have the right to erasure. Without a deletion function the request has to be handled by hand in the database.", fix: "Add a 'delete my account' action that removes the user's data (and auth user) across tables." },
 };
 
+/** Takes out what a masking function was given: mask(user.email), redact(user). unmask(…) and the like stay. */
+const MASKED = /(?<![\w$])(?!un|de)[\w$]*(?:mask|redact|anonymi[sz]e|scrub|obfuscate)[\w$]*\s*\(/gi;
+function withoutMasked(text) {
+  let out = "", at = 0;
+  for (const m of text.matchAll(MASKED)) {
+    if (m.index < at) continue; // inside one already taken out
+    let i = m.index + m[0].length;
+    for (let depth = 1; i < text.length && depth > 0; i++) depth += text[i] === "(" ? 1 : text[i] === ")" ? -1 : 0;
+    out += text.slice(at, m.index);
+    at = i;
+  }
+  return out + text.slice(at);
+}
 const isComment = (l) => /^\s*(\/\/|\*|\/\*|#|<!--|--)/.test(l);
 const SECRET_KEY = /(SECRET|PRIVATE|SERVICE_ROLE|PASSWORD|PASSWD|TOKEN|API_KEY|_KEY)\b/;
 const ENV_PLACEHOLDER = /^(your|my)[_-]?|^<.*>$|^\[.*\]$|x{4,}|\.\.\.|example|placeholder|changeme|change[_-]?me|dummy|fake|sample|redacted|todo|replace|insert|^\*+$|^(secret|password|token|key|test)$/i;
@@ -333,6 +346,10 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
         depth += (x.lines[j].match(/\(/g) || []).length - (x.lines[j].match(/\)/g) || []).length;
       }
       // GetUserId(User), userId(…): an opaque id, not the person. serverAddress, hostAddress: a machine, not a person.
+      // user?.email and user!.email read as user.email, err?.name as err.name. Only a whole person at the end
+      // (session?.user) keeps its own word, so it still counts as the person object.
+      raw = raw.replace(/[?!]\.([A-Za-z_$][\w$]*)(?![\w$]|\s*[?!]?\.)/g, (_, w) => (isPersonObject(snakeCase(w)) ? ` ${w}` : `.${w}`)).replace(/[?!]\.(?=[A-Za-z_$])/g, ".");
+      raw = withoutMasked(raw);
       raw = raw.replace(/\b\w*Id\s*\([^()]*\)/g, "").replace(/\b\w*(server|host|service|remote|bind|listen|proxy|base|api|socket|mac|ip|grpc|channel)_?(address|addr)\w*\b/gi, "");
       // Values interpolated into the message: \`${user.email}\`, f"{user.email}", $"{user.Email}", "#{user.email}".
       const inside = [...raw.matchAll(/[$#]?\{\s*([A-Za-z_][\w.]*)\s*\}/g)].map((x) => x[1]);

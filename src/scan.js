@@ -5,7 +5,7 @@ import { isDevConfig } from "./files.js";
 import { buildYaml, parseHuman } from "./privacy-yaml.js";
 import { applySuppressions } from "./suppress.js";
 
-export const VERSION = "0.10.0";
+export const VERSION = "0.10.1";
 const ORDER = { risk: 0, warn: 1, info: 2 };
 
 /**

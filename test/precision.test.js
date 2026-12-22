@@ -85,3 +85,9 @@ test("L: public profiles are a warning; contact details readable by anyone stay 
   assert.equal(t("username text, display_name text, bio text")[0].severity, "warn");
   assert.equal(t("username text, email text")[0].severity, "risk");
 });
+
+test("logging: optional chaining reads like a plain dot, and masked values are not personal data in the log", () => {
+  const log = (call) => of(scan({ "src/a.ts": `// email\nexport function a(user, err, session, row) {\n  ${call}\n}\n` }), "VT-LOG-001");
+  for (const quiet of ["console.error(err?.name)", "console.error(err!.name)", "console.error('x', { name: err?.name, code: err?.code })", "console.log(user?.id)", "console.log(session?.user?.id)", "console.log(mask(user))", "console.log(redact(user.email))", "console.log(maskEmail(String(user.email)))", "logger.info(utils.anonymize(user))", "console.log(`new ${maskEmail(user.email)}`)"]) assert.equal(log(quiet).length, 0, quiet);
+  for (const real of ["console.log(user?.email)", "console.log(user!.email)", "console.log(session?.user)", "console.log(session?.user?.email)", "console.log(`new ${user?.email}`)", "console.log(mask(user.phone), user.email)", "console.log(unmask(user.email))", "console.log(demask(user.email))", "console.log(user)", "console.log(user?.name)"]) assert.equal(log(real).length, 1, real);
+});

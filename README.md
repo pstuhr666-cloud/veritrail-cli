@@ -141,7 +141,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pstuhr666-cloud/veritrail-cli@v0.11.0
+      - uses: pstuhr666-cloud/veritrail-cli@v0.11.1
         with:
           fail-on: risk            # risk, warn or never
           # project: my-app        # optional: upload to Veritrail (see below)
