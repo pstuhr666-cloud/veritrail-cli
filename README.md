@@ -18,6 +18,8 @@ npx veritrail-cli scan --fail-on warn  # fail the build on warnings too (default
 npx veritrail-cli scan --show-ignored  # list findings ignored with veritrail-ignore or in privacy.yaml
 npx veritrail-cli scan --upload --project my-app  # send the result to a Veritrail CLI project (token in VERITRAIL_TOKEN)
 npx veritrail-cli scan --upload --project my-app --dry-run  # print what --upload would send, send nothing
+npx veritrail-cli check                # only what you changed since the last commit; writes nothing
+npx veritrail-cli check --base main    # only what this branch adds
 npx veritrail-cli explain VT-RLS-001   # why a rule matters and how to fix it
 npx veritrail-cli rules                # all rules
 ```
@@ -37,6 +39,35 @@ Findings  1 risk · 3 warn · 2 info
 
 Questions a senior developer asks first – permissions, noise, determinism, self-hosting, leaving – are answered in [For engineers: 10 straight answers](https://veritrail.eu/docs/engineers/).
 
+## Check what your AI assistant writes
+
+`check` compares the files on disk with the last commit and lists only the findings your changes add. Old findings, moved lines and renamed files are left out. It needs git, writes nothing in your project and makes no network calls. Exit code 1 when there is a new risk or warning (`--fail-on risk` for risks only), so it also works as a git pre-commit hook.
+
+**Claude Code** – install the plugin:
+
+```bash
+claude plugin marketplace add pstuhr666-cloud/veritrail-cli
+claude plugin install veritrail@veritrail
+```
+
+When Claude is about to finish, the plugin checks the code changed in the session, including what Claude has committed. New findings go back to Claude, which can fix them or tell you what needs a person. Each finding is mentioned once. If nothing is new, you see nothing.
+
+**Cursor** (beta) – add `.cursor/hooks.json`:
+
+```json
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [{ "command": "npx --yes veritrail-cli@0.11 check --hook cursor", "timeout": 60 }],
+    "stop": [{ "command": "npx --yes veritrail-cli@0.11 check --hook cursor", "timeout": 60 }]
+  }
+}
+```
+
+This follows Cursor's documented hook format. Cursor has had a bug on Windows where the message from a stop hook does not reach the assistant.
+
+The check runs on your machine and sends nothing. Your AI tool itself still sends code to its own provider, as it does without Veritrail. To remember what has been said, it keeps one small file, `veritrail-check.json`, inside the `.git` folder.
+
 ## What it finds
 
 - **Languages** – JavaScript/TypeScript, Python, Go, Ruby, PHP, Java/Kotlin and C#/.NET.
@@ -49,7 +80,7 @@ Questions a senior developer asks first – permissions, noise, determinism, sel
 - **Dev vs. production** – `.env.development`, `.env.test` and `docker-compose.dev.yml` do not add vendors or region findings.
 - **Sensitive data** – special category data (health, religion, ethnicity, sexual orientation, political opinions, union membership, biometric and genetic data), data about children, IP addresses and precise location.
 - **Third parties** – data sent to AI providers, error trackers set to send personal data, session recording, marketing email tools, and non-EU vendors without a checked transfer basis.
-- **33 rules** – run `npx veritrail-cli rules` for the list and `npx veritrail-cli explain <rule>` for any of them.
+- **34 rules** – run `npx veritrail-cli rules` for the list and `npx veritrail-cli explain <rule>` for any of them.
 - **AI tool fingerprints** – Lovable, Bolt, Cursor, Claude Code and Copilot, written to `built_with`.
 
 Files ignored by git (`.env.local`, build output) are never read. `node_modules`, lock files and large files are skipped.
@@ -110,7 +141,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pstuhr666-cloud/veritrail-cli@v0.10.0
+      - uses: pstuhr666-cloud/veritrail-cli@v0.11.0
         with:
           fail-on: risk            # risk, warn or never
           # project: my-app        # optional: upload to Veritrail (see below)
@@ -120,7 +151,7 @@ jobs:
 Ready-made pipelines for other CIs are in [`ci/`](ci/): [GitLab](ci/gitlab-ci.yml), [Bitbucket Pipelines](ci/bitbucket-pipelines.yml), [Azure Pipelines](ci/azure-pipelines.yml), [Jenkins](ci/Jenkinsfile) and the [GitHub workflow](ci/github-actions.yml). Each scans every pipeline and uploads only from the default branch. In any other CI:
 
 ```bash
-npx --yes veritrail-cli@0.10 scan --no-write --fail-on risk --sarif veritrail.sarif
+npx --yes veritrail-cli@0.11 scan --no-write --fail-on risk --sarif veritrail.sarif
 ```
 
 Exit codes: `0` nothing at or above `--fail-on`, `1` findings, `2` unknown command or rule, `3` the upload failed.

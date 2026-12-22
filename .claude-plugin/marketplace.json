@@ -1,0 +1,12 @@
+{
+  "name": "veritrail",
+  "description": "GDPR checks from your code",
+  "owner": { "name": "Veritrail" },
+  "plugins": [
+    {
+      "name": "veritrail",
+      "source": "./",
+      "description": "Checks the code Claude changes for new GDPR findings before it says it is done."
+    }
+  ]
+}

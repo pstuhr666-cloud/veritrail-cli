@@ -1,0 +1,10 @@
+{
+  "name": "veritrail",
+  "version": "0.11.0",
+  "description": "Checks the code Claude changes for new GDPR findings before it says it is done. Runs on your machine, no account, no network calls.",
+  "author": { "name": "Veritrail", "url": "https://veritrail.eu" },
+  "homepage": "https://veritrail.eu/docs/ai-hooks/",
+  "repository": "https://github.com/pstuhr666-cloud/veritrail-cli",
+  "license": "FSL-1.1-ALv2",
+  "keywords": ["gdpr", "privacy", "security"]
+}

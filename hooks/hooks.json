@@ -1,0 +1,11 @@
+{
+  "description": "Veritrail: remember where the session started, and check the changes when Claude is about to finish.",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/veritrail.js\" check --hook claude", "timeout": 30 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/veritrail.js\" check --hook claude", "timeout": 30 }] }
+    ]
+  }
+}

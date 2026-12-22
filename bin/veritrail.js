@@ -6,8 +6,11 @@ import { RULES } from "../src/rules.js";
 import { readHuman, sameButDate } from "../src/privacy-yaml.js";
 import { VERSION, scanFiles } from "../src/scan.js";
 import { toSarif } from "../src/sarif.js";
+import { check, commitOf, findRoot, runHook } from "../lib/check.js";
 import { apiBase, detectCi, detectGit, projectName, upload, uploadBody } from "../lib/upload.js";
 
+// The rules have their own version (VERSION, in privacy.yaml and SARIF): the CLI can get new commands with the same rules.
+const CLI_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 const args = process.argv.slice(2);
 const cmd = args[0] && !args[0].startsWith("-") ? args.shift() : args.includes("--help") || args.includes("-h") ? "help" : "scan";
 const flag = (n) => args.includes(n);
@@ -23,7 +26,8 @@ if (cmd === "explain") {
   process.exit(0);
 }
 if (cmd === "rules") { for (const [id, r] of Object.entries(RULES)) console.log(`${id.padEnd(13)} ${r.severity.padEnd(5)} ${r.title}`); process.exit(0); }
-if (cmd !== "scan") { console.log("Usage: npx veritrail-cli scan [dir] [--json] [--sarif <file>|-] [--no-write] [--fail-on risk|warn|never] [--show-ignored]\n                                [--upload --project <name|id>] [--dry-run]\n       npx veritrail-cli explain <rule>\n       npx veritrail-cli rules"); process.exit(cmd === "help" ? 0 : 2); }
+if (cmd === "check") await runCheck();
+if (cmd !== "scan") { console.log("Usage: npx veritrail-cli scan [dir] [--json] [--sarif <file>|-] [--no-write] [--fail-on risk|warn|never] [--show-ignored]\n                                [--upload --project <name|id>] [--dry-run]\n       npx veritrail-cli check [dir] [--base <commit>] [--json] [--fail-on risk|warn|info|never] [--hook claude|cursor]\n       npx veritrail-cli explain <rule>\n       npx veritrail-cli rules"); process.exit(cmd === "help" ? 0 : 2); }
 
 const valued = ["--fail-on", "--out", "--sarif", "--project"].map((n) => opt(n, "")).filter(Boolean);
 const root = path.resolve(args.find((a) => !a.startsWith("-") && !valued.includes(a)) || ".");
@@ -49,7 +53,7 @@ else if (flag("--json")) {
   const { yaml, counts, activities, uploads, accounts, ...out } = r;
   console.log(JSON.stringify(out, null, 2));
 } else {
-  console.log(`${c("32", "◆")} Veritrail ${VERSION} · scanning ${path.relative(process.cwd(), root) || "."} (${r.files} files)\n`);
+  console.log(`${c("32", "◆")} Veritrail ${CLI_VERSION} · scanning ${path.relative(process.cwd(), root) || "."} (${r.files} files)\n`);
   for (const x of r.findings) {
     const [col, label] = SEV[x.severity];
     console.log(`${c(col, label.padEnd(6))}  ${c("1", x.rule.padEnd(12))} ${x.title}`);
@@ -92,3 +96,44 @@ const order = { risk: 0, warn: 1, info: 2 };
 const failOn = opt("--fail-on", "risk");
 const fail = failOn === "never" ? false : r.findings.some((x) => order[x.severity] <= order[failOn]);
 process.exit(fail ? 1 : 0);
+
+/** check: only what the changes since the last commit add. Writes nothing. Exit 0 nothing new, 1 new findings, 2 cannot check. */
+async function runCheck() {
+  const failOn = opt("--fail-on", "warn");
+  if (!["risk", "warn", "info", "never"].includes(failOn)) { console.error("--fail-on is risk, warn, info or never."); process.exit(2); }
+  if (flag("--hook")) {
+    // Called by an AI coding tool: whatever goes wrong here must never stand in the developer's way.
+    try {
+      let text = "";
+      for await (const part of process.stdin) text += part;
+      const answer = failOn === "never" ? null : runHook(opt("--hook") === "cursor" ? "cursor" : "claude", JSON.parse(text), { failOn });
+      if (answer) process.stdout.write(JSON.stringify(answer) + "\n");
+    } catch (e) { if (process.env.VERITRAIL_DEBUG) console.error(e); }
+    process.exitCode = 0;
+    // Let stdout drain before leaving.
+    await new Promise((done) => process.stdout.write("", done));
+    process.exit(0);
+  }
+  const started = Date.now();
+  const taken = ["--fail-on", "--base"].map((n) => opt(n, "")).filter(Boolean);
+  const dir = args.find((a) => !a.startsWith("-") && !taken.includes(a));
+  const root = dir ? (findRoot(path.resolve(dir)) && path.resolve(dir)) : findRoot(process.cwd());
+  if (!root) { console.error("check compares with the last commit and needs a git repository. Use scan for a folder without git."); process.exit(2); }
+  const ref = opt("--base", "HEAD"), base = commitOf(root, ref);
+  if (!base && flag("--base")) { console.error(`No such commit or branch: ${ref}`); process.exit(2); }
+  const res = check(root, base);
+  const hit = res.findings.some((x) => ({ risk: ["risk"], warn: ["risk", "warn"], info: ["risk", "warn", "info"], never: [] })[failOn].includes(x.severity));
+  if (flag("--json")) console.log(JSON.stringify({ base, changed: res.changed, findings: res.findings }, null, 2));
+  else {
+    const since = flag("--base") ? ref : base ? "the last commit" : "the start (no commits yet)";
+    console.log(`${c("32", "◆")} Veritrail · checking what changed since ${since} (${res.changed} file${res.changed === 1 ? "" : "s"})\n`);
+    for (const x of res.findings) {
+      const [col, label] = SEV[x.severity];
+      console.log(`${c(col, label.padEnd(6))}  ${c("1", x.rule.padEnd(12))} ${x.title}`);
+      console.log(`        ${c("2", x.file ? `${x.file}${x.line ? ":" + (x.lines ?? [x.line]).join(",") : ""}` : "")}${x.file ? "  " : ""}${x.detail}\n        Fix: ${RULES[x.rule].fix}`);
+    }
+    console.log(res.findings.length ? `\n${res.findings.length} new finding${res.findings.length === 1 ? "" : "s"}. Older ones: npx veritrail-cli scan` : `${c("32", "✓")} No new findings`);
+    console.log(c("2", `${((Date.now() - started) / 1000).toFixed(1)}s`));
+  }
+  process.exit(hit ? 1 : 0);
+}

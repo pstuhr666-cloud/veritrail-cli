@@ -14,7 +14,7 @@ steps:
   - script: |
       UPLOAD=""
       if [ "$(Build.SourceBranch)" = "refs/heads/main" ]; then UPLOAD="--upload --project $(Build.Repository.Name)"; fi
-      npx --yes veritrail-cli@0.10 scan --no-write --fail-on risk --sarif "$(Build.ArtifactStagingDirectory)/veritrail.sarif" $UPLOAD
+      npx --yes veritrail-cli@0.11 scan --no-write --fail-on risk --sarif "$(Build.ArtifactStagingDirectory)/veritrail.sarif" $UPLOAD
     displayName: Veritrail GDPR scan
     env:
       VERITRAIL_TOKEN: $(VERITRAIL_TOKEN)
