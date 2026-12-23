@@ -53,7 +53,13 @@ function withoutMasked(text) {
   }
   return out + text.slice(at);
 }
-const isComment = (l) => /^\s*(\/\/|\*|\/\*|#|<!--|--)/.test(l);
+const isComment = (l) => {
+  let i = 0, c = l.charCodeAt(0);
+  while (c === 32 || c === 9) c = l.charCodeAt(++i);
+  // Nearly every line starts with a letter or bracket: the first character settles it. The rest is for the pattern.
+  if (c > 32 && c < 127 && c !== 47 && c !== 42 && c !== 35 && c !== 60 && c !== 45) return false;
+  return /^\s*(\/\/|\*|\/\*|#|<!--|--)/.test(l);
+};
 const SECRET_KEY = /(SECRET|PRIVATE|SERVICE_ROLE|PASSWORD|PASSWD|TOKEN|API_KEY|_KEY)\b/;
 const ENV_PLACEHOLDER = /^(your|my)[_-]?|^<.*>$|^\[.*\]$|x{4,}|\.\.\.|example|placeholder|changeme|change[_-]?me|dummy|fake|sample|redacted|todo|replace|insert|^\*+$|^(secret|password|token|key|test)$/i;
 const PUBLIC_KEY = /^(NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)|PUBLISHABLE|ANON_KEY|_URL$|PROJECT_ID/;
@@ -62,6 +68,9 @@ const PUBLIC_KEY = /^(NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)|PUBLIS
 const STDOUT = /^(print|println|fmt\.(print|printf|println)|System\.out\.|Console\.Write|puts|p|pp|var_dump|print_r|console\.(log|info))/i;
 const CLI_PATH = /(^|\/)(cmd|cli|commands?|bin|scripts?|tools?)\//i;
 const CLI_LIB = /spf13\/cobra|urfave\/cli|alecthomas\/kong|^\s*import\s+(click|typer|argparse)|from\s+(click|typer|argparse)\s+import|["'](commander|yargs|cac|meow|clipanion|@oclif\/core)["']|picocli|System\.CommandLine|\bthor\b|OptionParser/m;
+/** The first line that says this and is not a comment, or -1. The whole file is asked first: nearly always it says no.
+ *  Only for patterns without ^, $ and negative lookaround, which can read a line and a whole file differently. */
+const firstLine = (x, re) => (re.test(x.text) ? x.lines.findIndex((l) => !isComment(l) && re.test(l)) : -1);
 export const isCliOutput = (path, text, call) => STDOUT.test(call) && (CLI_PATH.test(path) || CLI_LIB.test(text));
 const f = (rule, file, line, detail) => ({ rule, severity: RULES[rule].severity, title: RULES[rule].title, file, line, detail });
 const CODE = /\.(m?[jt]sx?|cjs|vue|svelte|astro|py|rb|php|go|java|kt|scala|cs)$/;
@@ -78,28 +87,32 @@ const where = (v) => (/^[A-Z]{2}$|^EU|^US/.test(v.country) ? `${v.name} (${v.cou
  * Values interpolated into template strings (`${user.email}`, f"{user.email}") are kept.
  */
 export function codeOnly(src) {
-  let out = "", i = 0;
+  let out = "", i = 0, last = "";
+  const put = (s) => { if (s) { out += s; last = s[s.length - 1]; } };
+  const special = /["'`#/]/g; // everything else is copied as it is, in one piece
   const n = src.length;
   const keepInterp = (body, open) => { const re = open === "`" ? /\$\{([^}]*)\}/g : /\{([^{}]*)\}/g; return " " + [...body.matchAll(re)].map((m) => m[1]).join(" ") + " "; };
   while (i < n) {
+    special.lastIndex = i; const at = special.exec(src)?.index ?? n;
+    if (at > i) { put(src.slice(i, at)); i = at; continue; }
     const c = src[i], two = src.slice(i, i + 2), three = src.slice(i, i + 3);
     if (two === "//" && (i === 0 || /[\s;{}(),=]/.test(src[i - 1]))) { while (i < n && src[i] !== "\n") i++; continue; }
-    if (two === "/*") { const e = src.indexOf("*/", i + 2); i = e < 0 ? n : e + 2; out += " "; continue; }
+    if (two === "/*") { const e = src.indexOf("*/", i + 2); i = e < 0 ? n : e + 2; put(" "); continue; }
     if (c === "#" && src[i + 1] !== "{" && (i === 0 || src[i - 1] === "\n" || /\s/.test(src[i - 1])) && !/^#(include|define|if|region|!\/)/.test(src.slice(i, i + 9))) { while (i < n && src[i] !== "\n") i++; continue; }
     if (three === '"""' || three === "'''") {
       const e = src.indexOf(three, i + 3); const body = src.slice(i + 3, e < 0 ? n : e);
-      const f = /[fF]$/.test(out); out += f ? keepInterp(body, "{") : " "; i = e < 0 ? n : e + 3; continue;
+      put(/[fF]/.test(last) ? keepInterp(body, "{") : " "); i = e < 0 ? n : e + 3; continue;
     }
     if (c === "`" || c === '"' || c === "'") {
       let j = i + 1;
       while (j < n && src[j] !== c) { if (src[j] === "\\") j++; else if (c !== "`" && src[j] === "\n") break; j++; }
       const body = src.slice(i + 1, j);
       // Interpolated values count as code: `${x}` (JS), f"{x}" (Python), $"{x}" (C#), "#{x}" (Ruby), "$x"/"${x}" (PHP, Kotlin).
-      out += c === "`" ? keepInterp(body, "`") : /[fF$]$/.test(out) ? keepInterp(body, "{")
-        : c === '"' ? " " + [...body.matchAll(/#\{([^}]*)\}|\$\{([^}]*)\}|\$(\w+(?:->\w+|\.\w+)*)/g)].map((m) => m[1] ?? m[2] ?? m[3]).join(" ") + " " : " ";
+      put(c === "`" ? keepInterp(body, "`") : /[fF$]/.test(last) ? keepInterp(body, "{")
+        : c === '"' ? " " + [...body.matchAll(/#\{([^}]*)\}|\$\{([^}]*)\}|\$(\w+(?:->\w+|\.\w+)*)/g)].map((m) => m[1] ?? m[2] ?? m[3]).join(" ") + " " : " ");
       i = j + 1; continue;
     }
-    out += c; i++;
+    put(c); i++;
   }
   return out;
 }
@@ -110,6 +123,13 @@ export function codeOnly(src) {
 const STRONG_PII = new Set(["email", "phone", "national_id", "health", "address", "birth_date", "financial"]);
 export const handlesPeople = (text) => Boolean(personHint(text));
 export function personHint(text) {
+  if (!hints) return hint(text);
+  if (!hints.has(text)) hints.set(text, hint(text));
+  return hints.get(text);
+}
+/** Several rules ask the same about the same file. Kept only while one scan runs, so no code stays in memory after it. */
+let hints = null;
+function hint(text) {
   const t = codeOnly(String(text));
   if (/\b(req|request)\.(body|json\(\)|formData\(\))|\bformData\b|\bawait\s+(req|request)\.json\(/.test(t)) return "request data";
   for (const m of t.matchAll(/[A-Za-z_$][\w$]*/g)) {
@@ -154,7 +174,11 @@ function promptFields(aiFiles) {
   return [...found];
 }
 
-export function runRules({ files, tables, vendors, existingVendorIds }) {
+export function runRules(input) {
+  hints = new Map();
+  try { return rules(input); } finally { hints = null; }
+}
+function rules({ files, tables, vendors, existingVendorIds }) {
   const out = [];
   let embedPeople = false; // set by VT-AI-002: people's text goes into embeddings
   const code = files.filter((x) => CODE.test(x.path));
@@ -199,7 +223,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const geo = [];
   for (const x of code) {
     if (isTestFile(x.path)) continue;
-    const i = x.lines.findIndex((l) => !isComment(l) && GEO.test(l));
+    const i = firstLine(x, GEO);
     if (i >= 0) geo.push({ file: x.path, line: i + 1, text: x.lines[i].trim().slice(0, 80) });
   }
   if (geo.length) out.push({ ...f("VT-LOC-001", geo[0].file, geo[0].line, geo.length === 1 ? geo[0].text : `${geo[0].text} – and ${geo.length - 1} more file${geo.length > 2 ? "s" : ""}`), places: geo.map((g) => `${g.file}:${g.line}`) });
@@ -210,7 +234,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const CALL = /\b(fetch|axios(\.\w+)?|requests\.\w+|httpx\.\w+|http\.(Post|Get|NewRequest|PostForm)|HttpClient|got|ky|\$http|urlopen|RestTemplate|WebClient|HttpRequest|Net::HTTP|Faraday|curl_init|Http::\w+)\s*[(.]|\.(postForObject|postForEntity|getForObject|getForEntity|exchange|PostAsync|GetAsync|PutAsync|DeleteAsync|SendAsync|PostAsJsonAsync|PutAsJsonAsync|GetStringAsync|GetFromJsonAsync)\s*\(|\bURI\.create\s*\(|\bnew\s+(URL|Uri)\s*\(/;
   const SECRET_NEAR = /authorization|bearer|token|password|passwd|api[_-]?key|secret|cpr|ssn/i;
   for (const x of code) {
-    if (isTestFile(x.path)) continue;
+    if (isTestFile(x.path) || !x.text.includes("http://")) continue;
     for (let i = 0; i < x.lines.length; i++) {
       const l = x.lines[i];
       if (isComment(l)) continue;
@@ -234,7 +258,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const SEND_PII = /\b(sendDefaultPii\s*:\s*true|send_default_pii\s*=\s*True|SendDefaultPII\s*:\s*true|SendDefaultPii\s*=\s*true|setSendDefaultPii\(\s*true|send_default_pii:\s*true|"sendDefaultPii"\s*:\s*true)/;
   for (const x of files) {
     if (isTestFile(x.path)) continue;
-    const i = x.lines.findIndex((l) => !isComment(l) && SEND_PII.test(l));
+    const i = firstLine(x, SEND_PII);
     if (i >= 0) out.push(f("VT-ERR-001", x.path, i + 1, "sendDefaultPii is on"));
   }
 
@@ -243,7 +267,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const NO_MASK = /\b(maskAllText|maskAllInputs|mask_all_text|mask_all_inputs|maskAllInputs)\s*:\s*false|recordInputs?\s*:\s*true/;
   for (const x of files) {
     if (isTestFile(x.path) || !CODE.test(x.path) && !/\.html?$/.test(x.path)) continue;
-    const i = x.lines.findIndex((l) => !isComment(l) && REPLAY.test(l));
+    const i = firstLine(x, REPLAY);
     if (i < 0) continue;
     const unmasked = NO_MASK.test(x.text);
     const finding = f("VT-REPLAY-001", x.path, i + 1, `${x.lines[i].trim().slice(0, 80)}${unmasked ? " – masking turned off" : ""}`);
@@ -261,14 +285,14 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
     let i = x.lines.findIndex((l) => !isComment(l) && /\b(SQL|Redis|Postgres|MongoDB|File|DynamoDB|UpstashRedis|Firestore)ChatMessageHistory\s*\(/.test(l) && !/ttl\s*=/.test(l));
     let detail = "Chat history is stored with no expiry";
     if (i < 0 && !/\b(expire|setex|ttl|ex\s*=|EX\b)/i.test(x.text)) {
-      i = x.lines.findIndex((l) => !isComment(l) && /\.(set|rpush|lpush|hset|xadd)\s*\(\s*[^,)]*(chat|history|conversation|messages)/i.test(l));
+      i = firstLine(x, /\.(set|rpush|lpush|hset|xadd)\s*\(\s*[^,)]*(chat|history|conversation|messages)/i);
       detail = "Chat history is stored in Redis with no expiry";
     }
     if (i >= 0) out.push(f("VT-RET-001", x.path, i + 1, `${detail} – what people wrote is kept forever`));
   }
 
   // VT-SPECIAL-001 / VT-IP-001 / VT-LOC-001 / VT-PWD-001: what the tables hold
-  const HASHING = /\b\w*(GeneratePasswordHash|HashPassword|hash_password|hashPassword|PasswordHasher|passwordEncoder|PasswordEncoder|encodePassword)\w*\b|\b(bcrypt|argon2|scrypt|pbkdf2|password_hash\s*\(|hashpw|PasswordHasher|BCrypt|make_password|has_secure_password|Hash::make|passlib|werkzeug\.security|generate_password_hash|hashPassword|crypto\.subtle\.deriveBits)/i;
+  const HASHING = /GeneratePasswordHash|HashPassword|hash_password|hashPassword|PasswordHasher|passwordEncoder|PasswordEncoder|encodePassword|\b(bcrypt|argon2|scrypt|pbkdf2|password_hash\s*\(|hashpw|PasswordHasher|BCrypt|make_password|has_secure_password|Hash::make|passlib|werkzeug\.security|generate_password_hash|hashPassword|crypto\.subtle\.deriveBits)/i;
   const managedAuth = vendors.some((v) => v.category === "auth") || files.some((x) => /\.auth\.(signUp|signInWithPassword|signInWithOtp|signInWithOAuth)|next-auth|@auth\/core|firebase\/auth|getAuth\(/.test(x.text));
   const hashes = files.some((x) => !isTestFile(x.path) && HASHING.test(x.text));
   for (const t of tables.filter((t) => t.personal)) {
@@ -316,7 +340,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   // VT-LOG-001: LLM debug output (LangChain set_debug / verbose) writes whole prompts and answers to the log
   for (const x of code) {
     if (isTestFile(x.path)) continue;
-    const i = x.lines.findIndex((l) => !isComment(l) && /set_debug\(\s*True\s*\)|langchain\.debug\s*=\s*True|set_verbose\(\s*True\s*\)|\bverbose\s*=\s*True\b|verbose:\s*true\b/.test(l));
+    const i = firstLine(x, /set_debug\(\s*True\s*\)|langchain\.debug\s*=\s*True|set_verbose\(\s*True\s*\)|\bverbose\s*=\s*True\b|verbose:\s*true\b/);
     if (i >= 0 && (AI_CALL.test(x.text) || /AgentExecutor|initialize_agent|create_\w*agent|LLMChain|ConversationChain/.test(x.text))) out.push(f("VT-LOG-001", x.path, i + 1, "LLM debug output is on – whole prompts and answers, with what users wrote, go to the log"));
   }
 
@@ -426,9 +450,10 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
     if (/\.(md|mdx|txt|svg)$/i.test(x.path) || /(^|\/)(examples?|docs?|samples?|locales?|i18n|translations?)\//i.test(x.path)) continue;
     // A test of masking or redaction feeds the textbook example numbers on purpose.
     if (isTestFile(x.path) && /redact|mask|anonymi|scrub|sanitiz|pii/i.test(x.path)) continue;
-    x.lines.forEach((l, i) => {
+    const checks = ID_CHECKS.filter(([, key, re]) => { re.lastIndex = 0; return (!key || key.test(x.text)) && re.test(x.text); });
+    if (checks.length) x.lines.forEach((l, i) => {
       if (l.length > 2000 || FAKE_LINE.test(l) || /uuid|sha\d*|hash|checksum|integrity|version|\d{4}-\d{2}-\d{2}/i.test(l)) return;
-      for (const [label, key, re, check] of ID_CHECKS) {
+      for (const [label, key, re, check] of checks) {
         if (key && !key.test(l)) continue;
         re.lastIndex = 0;
         let m, hit = false;
@@ -488,8 +513,9 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
     if (/(^|\/)config\/(master|credentials\/\w+)\.key$/.test(x.path) && /^[0-9a-f]{32}\s*$/.test(x.text)) out.push(f("VT-SEC-001", x.path, 1, "Rails master key is committed (value hidden)"));
     let sec2 = 0;
     const weak = (rule, line, detail) => { if (rule === "VT-SEC-002") { if (sec2++) return; } out.push(f(rule, x.path, line, detail)); };
+    const keys = KEYS.filter(([re]) => re.test(x.text)); // nearly always none
     x.lines.forEach((l, i) => {
-      for (const [re, label] of KEYS) {
+      for (const [re, label] of keys) {
         const m = l.match(re);
         // A key in a test file is usually made up; still worth a look, but not critical.
         if (m && !PLACEHOLDER.test(m[0])) { (test ? weak : (r, ln, d) => out.push(f(r, x.path, ln, d)))(test ? "VT-SEC-002" : "VT-SEC-001", i + 1, `${label} in the code (value hidden)`); break; }
@@ -540,7 +566,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   for (const x of code) {
     // File writes in JavaScript, Python, Go, Java/Kotlin, C# and Ruby.
     if (!/\b(writeFile|writeFileSync|createWriteStream|fs\.promises\.writeFile|open\([^)]*["'`]w|os\.(WriteFile|Create)|ioutil\.WriteFile|Files\.(write|writeString|newBufferedWriter)|FileWriter|FileOutputStream|File\.(WriteAll(Text|Bytes|Lines)|AppendAllText|Create|write)|StreamWriter|File\.open\([^)]*["']w)/.test(x.text)) continue;
-    const i = x.lines.findIndex((l) => CRED_FILE.test(l) && !isComment(l));
+    const i = firstLine(x, CRED_FILE);
     if (i > -1) {
       // Context: a token file that is committed to the repository is critical; one kept out by .gitignore is not.
       const name = x.lines[i].match(CRED_FILE)[1];
@@ -633,7 +659,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
 
   // VT-STORE-001: personal data in localStorage / sessionStorage (one finding per file and key)
   const storeSeen = new Set();
-  for (const x of code) x.lines.forEach((l, i) => {
+  for (const x of code) if (x.text.includes("Storage.setItem(")) x.lines.forEach((l, i) => {
     if (isComment(l)) return;
     const m = l.match(/(local|session)Storage\.setItem\(\s*["'`]([\w.-]+)["'`]\s*,\s*(.*)$/);
     if (!m) return;
@@ -652,7 +678,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
 
   // VT-URL-001: personal data interpolated into third-party URLs (one finding per host)
   const byHost = new Map();
-  for (const x of code) x.lines.forEach((l, i) => {
+  for (const x of code) if (x.text.includes("`http")) x.lines.forEach((l, i) => {
     if (isComment(l)) return;
     for (const m of l.matchAll(/`https?:\/\/([\w.-]+)[^`]*\$\{\s*([\w.]+)\s*\}/g)) {
       const pii = classifyField(m[2].split(".").pop());
@@ -701,7 +727,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const CHATTY = /chat_?history|conversation|\bmessages?\b|memory|transcript|user_?input|user_?message|uploaded|upload/i;
   // Stored, not only computed: embedding a user's question to search a knowledge base keeps nothing (that call is VT-AI-001).
   const STORE_VEC = /\.(upsert|add|add_documents|addDocuments|add_texts|addTexts|from_documents|fromDocuments|from_texts|fromTexts|insert|insertMany|upsertMany|index_documents)\s*\(|\.points\.upsert|data\.insert/;
-  const embedAt = code.filter((x) => !isTestFile(x.path) && (handlesPeople(x.text) || (CHATTY.test(x.text) && !/knowledge|faq|product|catalog|(^|\/)docs?\//i.test(x.path))) && STORE_VEC.test(x.text)).map((x) => ({ x, i: x.lines.findIndex((l) => EMBED.test(l) && !isComment(l)) })).find((y) => y.i > -1);
+  const embedAt = code.filter((x) => !isTestFile(x.path) && (handlesPeople(x.text) || (CHATTY.test(x.text) && !/knowledge|faq|product|catalog|(^|\/)docs?\//i.test(x.path))) && STORE_VEC.test(x.text)).map((x) => ({ x, i: firstLine(x, EMBED) })).find((y) => y.i > -1);
   embedPeople = Boolean(embedAt);
   if (embedAt) out.push(f("VT-AI-002", embedAt.x.path, embedAt.i + 1, `Text about people is embedded${vectorStores.length ? ` and stored in ${vectorStores.join(", ")}` : ""}`));
 
@@ -730,7 +756,7 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   const NOT_PERSON = /appointment|booking|reservation|review|comment|post|session|permission|logout|location|schedule|organi[sz]ation|speciality|specialty|order|item|product|image|document|message|override|category|tag|status|department/i;
   // What a delete route is about: its path and the name of the method or view below it – plus the controller's file name
   // for a route like "/{id}" (only the names, not the method body: patientService.delete… says nothing about the route).
-  const deletesPeople = (x) => x.lines.some((l, i) => {
+  const deletesPeople = (x) => DELETE_ROUTE.test(x.text) && x.lines.some((l, i) => {
     if (!DELETE_ROUTE.test(l) || isComment(l)) return false;
     if (/:registerable\b/.test(l)) return true;
     const names = [...l.matchAll(/["'`]([^"'`]*)["'`]/g)].map((m) => m[1]).join(" ") + " " + (x.lines.slice(i, i + 3).join(" ").match(/\b(?:def|function|func|public|private|async)?\s*([A-Za-z_]\w*)\s*\((?![^)]*=>)/g) || []).join(" ");
@@ -749,12 +775,12 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
 
   // VT-AIACT-001: generative AI in the product (AI Act art. 50 transparency)
   const ai = vendors.filter((v) => v.category === "ai");
-  const genAt = code.filter((x) => !isTestFile(x.path)).map((x) => ({ x, i: x.lines.findIndex((l) => GEN.test(l) && !isComment(l)) })).find((y) => y.i > -1);
+  const genAt = code.filter((x) => !isTestFile(x.path)).map((x) => ({ x, i: firstLine(x, GEN) })).find((y) => y.i > -1);
   if (ai.length && genAt) out.push(f("VT-AIACT-001", genAt.x.path, genAt.i + 1, `${ai.map((v) => v.name).join(", ")} generates content for users`));
   const EXPORT = /export_?(user|account|my|personal)?_?data|exportMyData|downloadMyData|download_my_data|data_?export|getMyData|get_my_data|takeout|gdpr_?export|portability|exportAccount/i;
   // Access also counts: a "/me" endpoint returning the user's own data, or a CSV/JSON export of people's records.
   const ACCESS = /["'`]\/?(api\/)?(v\d+\/)?(users?\/|accounts?\/|profiles?\/|auth\/)?me["'`?]|\bto_csv\b|csv\.writer|ExportCsv|exportToCsv|export_csv|\.csv["'`]/i;
-  const givesAccess = (x) => x.lines.some((l, i) => { if (!ACCESS.test(l) || isComment(l)) return false; const w = x.lines.slice(Math.max(0, i - 3), i + 4).join(" ") + " " + x.path; return ACCOUNTISH.test(w) && !NOT_PERSON.test(x.path.split("/").pop()); });
+  const givesAccess = (x) => ACCESS.test(x.text) && x.lines.some((l, i) => { if (!ACCESS.test(l) || isComment(l)) return false; const w = x.lines.slice(Math.max(0, i - 3), i + 4).join(" ") + " " + x.path; return ACCOUNTISH.test(w) && !NOT_PERSON.test(x.path.split("/").pop()); });
   if (personal && hasAccounts && !code.some((x) => EXPORT.test(x.text) || givesAccess(x))) out.push(f("VT-DSR-002", "", 0, "No function found that gives users their data (access or export)"));
 
   // De-duplicate identical rule+file+line
@@ -795,7 +821,7 @@ export function erasureMap(files, vendors) {
   // Example code in files marked "veritrail-ignore-file VT-…: reason" proves nothing about the real deletion.
   const code = files.filter((x) => CODE.test(x.path) && !isTestFile(x.path) && !/veritrail-ignore-file\s+VT-/.test(x.text.slice(0, 500)));
   const DEL = /deleteUser|delete_user|deleteAccount|delete_account|delete-account|removeAccount|auth\.admin\.deleteUser|slet[\w-]*konto|sletKonto|deleteMe/i;
-  const at = code.map((x) => ({ x, i: x.lines.findIndex((l) => DEL.test(l) && !isComment(l)) })).find((y) => y.i > -1);
+  const at = code.map((x) => ({ x, i: firstLine(x, DEL) })).find((y) => y.i > -1);
   // Some vendors only keep a person when the code puts one there (Resend sends mail; contacts are optional).
   const list = vendors.filter((v) => ERASE[v.id] && v.evidence.length && (!ERASE[v.id][2] || code.some((x) => ERASE[v.id][2].test(x.text)))).map((v) => {
     const [keeps, re] = ERASE[v.id];

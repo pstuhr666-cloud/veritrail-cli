@@ -195,6 +195,11 @@ for (const v of VENDORS) if (ECO[v.id]) v.eco = ECO[v.id];
  */
 export function detectVendors(files, extra = []) {
   const VENDORS_ALL = [...VENDORS, ...extra];
+  const byDep = new Map(); // the same few packages are imported again and again
+  const ofImport = (dep, base) => {
+    if (!byDep.has(dep)) byDep.set(dep, VENDORS_ALL.filter((v) => (v.packages || []).includes(dep) || (v.packages || []).includes(base) || (v.prefixes || []).some((p) => dep.startsWith(p))));
+    return byDep.get(dep);
+  };
   const found = new Map();
   const hit = (v, file, line, how) => {
     if (!found.has(v.id)) found.set(v.id, { ...v, evidence: [] });
@@ -203,6 +208,10 @@ export function detectVendors(files, extra = []) {
     if (same > -1) { if (e[same].how.startsWith("type import") && !how.startsWith("type import")) e[same] = { file, line, how }; return; }
     if (e.length < 25) e.push({ file, line, how });
   };
+  // Every URL ends its host in .com, .io, .eu …: a file without that ending cannot name the vendor.
+  const ending = (u) => u.match(/\.[a-z]+(?=[^a-z.]|$)/)?.[0] ?? "";
+  const signs = VENDORS_ALL.map((v) => ({ v, files: v.files || [], urls: (v.urls || []).map((u) => [u, ending(u)]), code: v.code || [], env: v.env || [] }));
+  const endings = [...new Set(signs.flatMap((s) => s.urls.map(([, e]) => e)))];
   for (const f of files) {
     const base = f.path.split("/").pop();
     if (base === "package.json") {
@@ -227,21 +236,22 @@ export function detectVendors(files, extra = []) {
     // Imports in code, incl. Deno/edge functions: from "x", require("x"), "npm:x", "esm.sh/x"
     if (/\.(m?[jt]sx?|cjs|vue|svelte|astro)$/.test(f.path)) {
       f.lines.forEach((l, i) => {
-        if (/^\s*(\/\/|\*|\/\*)/.test(l)) return; // a commented-out import is not used
+        if (!/from|require|import/.test(l) || /^\s*(\/\/|\*|\/\*)/.test(l)) return; // a commented-out import is not used
         for (const m of l.matchAll(/(?:from\s+|require\(\s*|import\(\s*)["'`](?:npm:|https:\/\/esm\.sh\/|https:\/\/cdn\.skypack\.dev\/)?(@?[\w.-]+(?:\/[\w.-]+)?)(?:@[\w.^~-]+)?[^"'`]*["'`]/g)) {
           const dep = m[1];
           const base = dep.startsWith("@") ? dep.split("/").slice(0, 2).join("/") : dep.split("/")[0];
           // "import type" only borrows the vendor's types: weaker evidence than code that uses it.
           const typeOnly = /^\s*import\s+type\b/.test(l);
-          for (const v of VENDORS_ALL) if ((v.packages || []).includes(dep) || (v.packages || []).includes(base) || (v.prefixes || []).some((p) => dep.startsWith(p))) hit(v, f.path, i + 1, `${typeOnly ? "type import" : "import"} ${dep}`);
+          for (const v of ofImport(dep, base)) hit(v, f.path, i + 1, `${typeOnly ? "type import" : "import"} ${dep}`);
         }
       });
     }
-    for (const v of VENDORS_ALL) {
-      if ((v.files || []).includes(base)) hit(v, f.path, 1, `config file ${base}`);
-      for (const u of v.urls || []) { const ln = lineOf(f, u); if (ln) hit(v, f.path, ln, `URL ${u}`); }
-      for (const re of v.code || []) { const i = f.lines.findIndex((l) => re.test(l)); if (i > -1) hit(v, f.path, i + 1, "API call"); }
-      if (/^\.env/.test(base)) for (const name of v.env || []) { const ln = lineOf(f, name + "="); if (ln) hit(v, f.path, ln, `env ${name}`); }
+    const has = new Set(endings.filter((e) => f.text.includes(e))), isEnv = /^\.env/.test(base);
+    for (const { v, files, urls, code, env } of signs) {
+      if (files.includes(base)) hit(v, f.path, 1, `config file ${base}`);
+      for (const [u, end] of urls) if (has.has(end)) { const ln = lineOf(f, u); if (ln) hit(v, f.path, ln, `URL ${u}`); }
+      for (const re of code) { if (!re.test(f.text)) continue; const i = f.lines.findIndex((l) => re.test(l)); if (i > -1) hit(v, f.path, i + 1, "API call"); }
+      if (isEnv) for (const name of env) { const ln = lineOf(f, name + "="); if (ln) hit(v, f.path, ln, `env ${name}`); }
     }
   }
   // Python, Go, Java and .NET import what they use: a package in the manifest that no file imports is not in use
@@ -288,7 +298,7 @@ export function hostingOf(id, files) {
   const spec = HOSTING[id];
   if (!spec) return null;
   const hosts = [];
-  for (const f of files) f.lines.forEach((l, i) => {
+  for (const f of files) if (spec.url.test(f.text)) f.lines.forEach((l, i) => {
     const m = l.match(spec.url);
     if (m && !/\$\{|process\.env|import\.meta/.test(m[2])) { try { hosts.push({ host: new URL(m[2]).hostname, file: f.path, line: i + 1 }); } catch { /* not a URL */ } }
   });
@@ -301,6 +311,7 @@ export function hostingOf(id, files) {
 }
 
 function lineOf(f, needle) {
+  if (!f.text.includes(needle)) return 0; // most files name no vendor at all: one look at the whole text is enough
   const i = f.lines.findIndex((l) => l.includes(needle));
   return i > -1 ? i + 1 : 0;
 }

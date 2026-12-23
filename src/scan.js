@@ -44,7 +44,7 @@ export function scanFiles(files, { name = "system", human, vendorIds, ignores, c
   }
   const accountsFile = files.find((x) => /\.auth\.(signUp|signInWithPassword|signInWithOtp|signInWithOAuth)\(/.test(x.text));
   const uploads = [];
-  for (const x of files) x.lines.forEach((l, i) => {
+  for (const x of files) if (x.text.includes("pload")) x.lines.forEach((l, i) => {
     const m = l.match(/storage\s*\.from\(\s*["'`]([\w-]+)["'`]\s*\)\s*\.(upload|createSignedUploadUrl|uploadToSignedUrl)/) || (/\.(upload|createSignedUploadUrl|uploadToSignedUrl)\(/.test(l) && (x.lines[i - 1] || "").match(/storage\s*\.from\(\s*["'`]([\w-]+)["'`]/));
     if (m && !uploads.some((u) => u.bucket === m[1])) uploads.push({ bucket: m[1], source: `${x.path}:${i + 1}`, removed: files.some((y) => /storage[\s\S]{0,80}\.remove\(/.test(y.text)) });
   });

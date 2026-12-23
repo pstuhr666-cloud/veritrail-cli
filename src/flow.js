@@ -36,6 +36,15 @@ const merge = (a, b) => {
 const all = (v, depth = 0) => { const m = new Map(v.labels); if (v.fields && depth < 5) for (const f of v.fields.values()) for (const [k, l] of all(f, depth + 1)) if (!m.has(k)) m.set(k, l); return m; };
 const size = (v, d = 0) => v.labels.size + (v.str ? 1 : 0) + (v.vendor ? 1 : 0) + (v.supa ? 1 : 0) + (v.fn ? 1 : 0) + (v.setter ? 1 : 0) + (v.fields && d < 5 ? [...v.fields.values()].reduce((n, f) => n + 1 + size(f, d + 1), 0) : 0);
 
+/** Is everything in b already in a? Then merging them teaches nothing, and the costly merge can be left out. */
+const covers = (a, b, d = 0) => {
+  if (a === b || b === NONE) return true;
+  for (const k of ["str", "vendor", "supa", "fn", "setter"]) if (b[k] != null && a[k] == null) return false;
+  for (const k of b.labels.keys()) if (!a.labels.has(k)) return false;
+  if (b.fields) for (const [k, f] of b.fields) { const g = a.fields?.get(k); if (!g || (d < 5 && !covers(g, f, d + 1))) return false; }
+  return true;
+};
+
 /** Belongs to a company or a place, not to a person: the hotel's address, the clinic's number, the sender's mailbox. */
 const COMPANY = /(^|_)(settings?|site|company|business|organi[sz]ation|org|hotel|clinic|venue|branch|store|shop|restaurant|office|warehouse|brand(ing)?|support|public|firm|supplier|merchant)(_|$)/i;
 /** The same data next to it tells what a bare "name" is: { name, email } is a person, { name, privateKey } a machine. */
@@ -49,15 +58,24 @@ export const flows = (path, text, opts) => project([{ path, text }], opts);
 /** All files together (step B): what a file exports is known where it is imported. */
 export function project(files, { ai = false, limitMs = 10_000 } = {}) {
   const until = Date.now() + limitMs;
-  const world = { changed: true, owner: new Map(), mods: new Map(), ai, aliases: aliases(files) };
+  const world = { changed: true, version: 0, stack: [], owner: new Map(), mods: new Map(), ai, aliases: aliases(files) };
   const code = files.filter((f) => /\.(m|c)?(j|t)sx?$/.test(f.path) && !/\.d\.ts$/.test(f.path));
   for (const f of code) if (Date.now() < until) try { world.mods.set(f.path, analyse(f.path, f.text, world)); } catch { /* a file the parser cannot read is left out */ }
   world.resolve = (from, spec) => { const k = `${from}|${spec}`; world.seen ??= new Map(); if (!world.seen.has(k)) world.seen.set(k, find(world, from, spec)); return world.seen.get(k); };
   // Repeat until nothing new is learnt: a function can be called above, below or in another file than where it is written.
   let pass = 0;
-  for (; world.changed && pass < 12 && Date.now() < until; pass++) { world.changed = false; for (const m of world.mods.values()) m.reset(); for (const m of world.mods.values()) m.pass(); }
+  for (; world.changed && pass < 12 && Date.now() < until; pass++) { world.changed = false; for (const m of world.mods.values()) m.reset();
+    // A file is read again only when it, or a file it builds on, has learnt something since it was last read.
+    for (const m of world.mods.values()) { const at = world.version; if (m.seen !== undefined && newest(m) <= m.seen) continue; world.stack = [m]; m.pass(); m.seen = at; } }
+  world.stack = [];
   for (const m of world.mods.values()) m.reset();
   const out = [...world.mods.values()].flatMap((m) => m.sinks()); project.passes = pass; return out;
+}
+/** The latest thing learnt in this file and all files it reads from, directly or through others. */
+function newest(m) {
+  let v = 0; const done = new Set([m]);
+  for (const x of done) { if (x.version > v) v = x.version; for (const y of x.reads) done.add(y); }
+  return v;
 }
 /** "@/lib/x" → which folders: from every tsconfig/jsconfig, and the usual src/ and root when there is none. */
 function aliases(files) {
@@ -89,20 +107,25 @@ function analyse(path, text, world) {
   const aiRepo = world.ai;
   const kind = /\.tsx$/.test(path) ? ts.ScriptKind.TSX : /\.(jsx|js|mjs|cjs)$/.test(path) ? ts.ScriptKind.JSX : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind);
-  const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+  const lines = new Map(), lineOf = (n) => { let l = lines.get(n); if (!l) lines.set(n, l = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1); return l; };
   const src = (n) => n.getText(sf).replace(/\s+/g, " ").slice(0, 90);
   const isFn = (n) => ts.isFunctionLike(n) && n.body;
   const ai = /["'](openai|@anthropic-ai\/|@ai-sdk\/|ai|@google\/gen|@mistralai|groq-sdk|cohere|@langchain|langchain|replicate|ollama|llamaindex)|api\.(openai|anthropic|groq|mistral)\.|generativelanguage|openrouter\.ai|createChatCompletion/.test(text);
   const browser = /^\s*["']use client["']/m.test(text) || (/\.(tsx|jsx)$/.test(path) && !/(^|\/)(api|server)\//.test(path)) || /(^|\/)(hooks|components|contexts?)\//.test(path);
 
+  const chatty = /chat|assistant|\buse-app\b/i.test(path + text.slice(0, 3000));
+  /** Something new is known in a file: the files that build on it are looked at again. */
+  const learnt = (m) => { m.version = ++world.version; world.changed = true; };
+
   // 1. Every name and the scope it belongs to.
   const scopes = new Map(), bindings = [];
   const isScope = (n) => ts.isSourceFile(n) || ts.isFunctionLike(n) || ts.isBlock(n) || ts.isForStatement(n) || ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isCatchClause(n) || ts.isCaseBlock(n);
   const scopeOf = (n) => { let p = n.parent; while (p && !isScope(p)) p = p.parent; return p ?? sf; };
-  const declare = (scope, name, extra = {}) => { const m = scopes.get(scope) ?? scopes.set(scope, new Map()).get(scope); let b = m.get(name); if (!b) { b = { name, v: NONE, ...extra }; m.set(name, b); bindings.push(b); } return b; };
+  const declare = (scope, name, extra = {}) => { const m = scopes.get(scope) ?? scopes.set(scope, new Map()).get(scope); let b = m.get(name); if (!b) { b = { name, v: NONE, home: api, ...extra }; m.set(name, b); bindings.push(b); } return b; };
   const names = (pat, f) => { if (ts.isIdentifier(pat)) f(pat); else for (const e of pat.elements) if (ts.isBindingElement(e)) names(e.name, f); };
   const nodes = [], fnVal = (n) => { world.owner.set(n, api); return val([], { fn: n }); };
-  const api = {};
+  const api = { path, version: 0, reads: new Set() };
+  const reading = (m) => { world.stack.at(-1)?.reads.add(m); world.stack.push(m); };
   (function walk(n) {
     nodes.push(n);
     if (ts.isVariableDeclaration(n)) names(n.name, (i) => declare(ts.isCatchClause(n.parent) ? n.parent : scopeOf(n), i.text, { line: lineOf(i), node: i }));
@@ -117,7 +140,8 @@ function analyse(path, text, world) {
   })(sf);
   function members(n) { const m = new Map(); for (const x of n.members ?? n.properties) if ((ts.isMethodDeclaration(x) || ts.isGetAccessor(x)) && x.body && x.name) m.set(x.name.getText(sf), fnVal(x)); else if (ts.isPropertyDeclaration(x) && x.initializer && (ts.isArrowFunction(x.initializer) || ts.isFunctionExpression(x.initializer))) m.set(x.name.getText(sf), fnVal(x.initializer)); return m; }
   function classVal(n) { return val([], { fields: members(n), cls: true }); }
-  const lookup = (id) => { let p = id.parent; while (p) { const b = scopes.get(p)?.get(id.text); if (b) return b; p = p.parent; } return null; };
+  const at = new Map(); // which name an identifier stands for never changes once the file is read
+  const lookup = (id) => { let b = at.get(id); if (b === undefined) { let p = id.parent; b = null; while (p && !b) { b = scopes.get(p)?.get(id.text) ?? null; p = p.parent; } at.set(id, b); } return b; };
 
   // 2. What a name says about the data.
   const source = (cat, what, node, extra = {}) => ({ id: `${cat}:${what}:${path}:${lineOf(node)}`, cat, what, path: [{ file: path, line: lineOf(node), text: src(node) }], ...extra });
@@ -155,7 +179,7 @@ function analyse(path, text, world) {
   };
 
   let memo = new Map(), returns = new Map(), depth = 0;
-  const join = (b, v) => { if (b.fixed) return; const next = merge(b.v, v); if (size(next) > size(b.v) && size(next) < 400) { b.v = next; world.changed = true; } };
+  const join = (b, v) => { if (b.fixed || covers(b.v, v)) return; const next = merge(b.v, v); if (size(next) > size(b.v) && size(next) < 400) { b.v = next; learnt(b.home); } };
 
   const prop = (v, name, node, baseName) => {
     if (v.fields?.has(name)) return v.fields.get(name);
@@ -224,7 +248,7 @@ function analyse(path, text, world) {
           const l = byName(b.name, b.node ?? n); if (l) { l.id = `${l.cat}:${b.name}:${path}:${b.line}`; l.path = [{ file: path, line: b.line, text: b.name }]; return val([l]); }
           if (b.param && /^form_?data$/i.test(snake(b.name))) return val([{ id: `request:form:${path}:${b.line}`, cat: "request", what: "form", whole: true, path: [{ file: path, line: b.line, text: b.name }] }], { form: true });
           if (isPersonObject(b.name) && !b.text && !/^(client|contact|lead|booking)s?$/i.test(b.name) && !b.setterOf) return val([{ id: `person:${b.name}:${path}:${b.line}`, cat: "person", what: b.name, whole: true, path: [{ file: path, line: b.line, text: b.name }] }]);
-          if ((ai || (aiRepo && /chat|assistant|\buse-app\b/i.test(path + text.slice(0, 3000)))) && (b.param || b.state) && /^(messages|chat_messages|user_?message|prompt|question|transcript|chat|conversation|chat_history)$/i.test(snake(b.name))) return val([{ id: `conversation:${b.name}:${path}:${b.line}`, cat: "conversation", what: b.name, path: [{ file: path, line: b.line, text: b.name }] }]);
+          if ((ai || (aiRepo && chatty)) && (b.param || b.state) && /^(messages|chat_messages|user_?message|prompt|question|transcript|chat|conversation|chat_history)$/i.test(snake(b.name))) return val([{ id: `conversation:${b.name}:${path}:${b.line}`, cat: "conversation", what: b.name, path: [{ file: path, line: b.line, text: b.name }] }]);
         }
         return b.v;
       }
@@ -283,7 +307,7 @@ function analyse(path, text, world) {
   /** A helper like trim(x) is called with many people's data: this call gets back only what this call put in. */
   const only = (v, drop, d = 0) => (!v.labels.size && !v.fields) || d > 5 ? v : { ...v, labels: new Map([...v.labels].filter(([k]) => !drop.has(k))), ...(v.fields && { fields: new Map([...v.fields].map(([k, f]) => [k, only(f, drop, d + 1)])) }) };
   function run(fn, args, node, label) {
-    const mine = new Set(args.flatMap((a) => [...all(a).keys()])), ever = given.get(fn) ?? given.set(fn, new Set()).get(fn); for (const k of mine) ever.add(k);
+    const mine = new Set(args.flatMap((a) => [...all(a).keys()])), ever = given.get(fn) ?? given.set(fn, new Set()).get(fn); for (const k of mine) if (!ever.has(k)) { ever.add(k); api.version = ++world.version; }
     return only(run2(fn, args, node, label), new Set([...ever].filter((k) => !mine.has(k))));
   }
   function run2(fn, args, node, label) {
@@ -340,32 +364,33 @@ function analyse(path, text, world) {
   }
   let giving = 0;
   api.give = (name) => {
-    if (giving > 12) return NONE; giving++;
+    if (giving > 12) return NONE; giving++; reading(api);
     try {
       if (name === "*" || (name === "default" && !exportsOf.has("default"))) { if (exportsOf.has("module")) return exportsOf.get("module")(); if (name === "default") return NONE; return val([], { fields: new Map([...exportsOf].map(([k, f]) => [k, f()])) }); }
       if (exportsOf.has(name)) return exportsOf.get(name)();
       for (const s of stars) { const v = s && world.resolve(path, s)?.give(name); if (v && v !== NONE) return v; }
       return exportsOf.has("module") ? exportsOf.get("module")().fields?.get(name) ?? NONE : NONE;
-    } finally { giving--; }
+    } finally { giving--; world.stack.pop(); }
   };
-  api.run = (fn, args, node, label) => run(fn, args, node, label);
+  api.run = (fn, args, node, label) => { reading(api); try { return run(fn, args, node, label); } finally { world.stack.pop(); } };
   api.reset = () => { memo = new Map(); };
+  const work = nodes.filter((n) => (ts.isVariableDeclaration(n) && n.initializer) || (ts.isBinaryExpression(n) && [K.EqualsToken, K.PlusEqualsToken].includes(n.operatorToken.kind)) || (ts.isForOfStatement(n) && ts.isVariableDeclarationList(n.initializer)) || (ts.isReturnStatement(n) && n.expression) || ts.isCallExpression(n));
   api.pass = () => {
-    for (const n of nodes) {
+    for (const n of work) {
       if (ts.isVariableDeclaration(n) && n.initializer) {
         const i = n.initializer;
         if (ts.isIdentifier(n.name)) { const b = lookup(n.name); if (b && (ts.isLiteralExpression(i) || /^process\.env\b|^import\.meta\.env\b/.test(i.getText(sf)) || i.kind === K.TrueKeyword || i.kind === K.FalseKeyword || ts.isNumericLiteral(i) || ts.isNewExpression(i) || ts.isObjectLiteralExpression(i) || ts.isArrayLiteralExpression(i) || ts.isJsxElement(i) || (ts.isCallExpression(i) && /^(useForm|useRef|createContext|z|useTranslation|parseInt|Number|Boolean|require|createClient)/.test(i.expression.getText(sf))))) b.literal = true; }
         if (ts.isArrayBindingPattern(n.name) && ts.isCallExpression(i) && /(^|\.)useState$/.test(i.expression.getText(sf))) {
           const [a, s] = n.name.elements; const b = a && ts.isBindingElement(a) && ts.isIdentifier(a.name) ? lookup(a.name) : null;
           if (b) { b.state = true; join(b, ev(i).fields?.get("0") ?? NONE); if (b.v.str === "") b.v = { ...b.v, str: undefined }; }
-          if (b && s && ts.isBindingElement(s) && ts.isIdentifier(s.name)) { const sb = lookup(s.name); sb.setterOf = b; if (!sb.v.setter) { sb.v = val([], { setter: b }); world.changed = true; } }
+          if (b && s && ts.isBindingElement(s) && ts.isIdentifier(s.name)) { const sb = lookup(s.name); sb.setterOf = b; if (!sb.v.setter) { sb.v = val([], { setter: b }); learnt(api); } }
         } else bind(n.name, ev(i), n, ts.isIdentifier(i) ? i.text : ts.isPropertyAccessExpression(i) ? i.name.text : undefined);
       } else if (ts.isBinaryExpression(n) && [K.EqualsToken, K.PlusEqualsToken].includes(n.operatorToken.kind)) {
         if (ts.isIdentifier(n.left)) bind(n.left, ev(n.right), n);
         else if (ts.isObjectLiteralExpression(n.left)) { const v = ev(n.right); for (const p of n.left.properties) if (ts.isShorthandPropertyAssignment(p)) { const b = lookup({ text: p.name.text, parent: p.parent }); if (b) join(b, step(prop(v, p.name.text, p), n, `${p.name.text} = …`)); } }
         else if (ts.isPropertyAccessExpression(n.left) && ts.isIdentifier(n.left.expression)) { const b = lookup(n.left.expression); const r = ev(n.right); if (b && r !== NONE) join(b, val([], { fields: new Map([[n.left.name.text, step(r, n, src(n.left) + " = …")]]) })); }
       } else if (ts.isForOfStatement(n) && ts.isVariableDeclarationList(n.initializer)) bind(n.initializer.declarations[0].name, ev(n.expression), n);
-      else if (ts.isReturnStatement(n) && n.expression) { let p = n.parent; while (p && !ts.isFunctionLike(p)) p = p.parent; const v = ev(n.expression), old = returns.get(p) ?? NONE, next = merge(old, v); if (p && size(next) > size(old)) { returns.set(p, next); world.changed = true; } }
+      else if (ts.isReturnStatement(n) && n.expression) { let p = n.parent; while (p && !ts.isFunctionLike(p)) p = p.parent; const v = ev(n.expression), old = returns.get(p) ?? NONE, next = !p || covers(old, v) ? old : merge(old, v); if (p && next !== old && size(next) > size(old)) { returns.set(p, next); learnt(api); } }
       else if (ts.isCallExpression(n)) ev(n);
     }
   };

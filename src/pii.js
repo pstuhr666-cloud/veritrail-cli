@@ -30,6 +30,13 @@ const PERSON_OBJECTS = /^(user|users|customer|customers|client|patient|patients|
 
 /** Classifies a field name. Returns { category, special } or null. */
 export function classifyField(name) {
+  // The same names come back thousands of times in a scan. Emptied when large, so a long-running server stays small.
+  if (seen.size > 20_000) seen.clear();
+  let r = seen.get(name); if (r === undefined) seen.set(name, r = classify(name));
+  return r && { ...r };
+}
+const seen = new Map();
+function classify(name) {
   const n = String(name).replace(/["`'\[\]]/g, "").replace(/([a-z])([A-Z])/g, "$1_$2");
   for (const [category, re, special] of RULES) if (re.test(n)) return { category, special: Boolean(special) };
   return null;
