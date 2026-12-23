@@ -4,9 +4,10 @@ import { erasureMap, runRules } from "./rules.js";
 import { isDevConfig } from "./files.js";
 import { buildYaml, parseHuman } from "./privacy-yaml.js";
 import { applySuppressions } from "./suppress.js";
-import { addTraces, flowList, receives, traceData } from "./trace.js";
+import { unknownServices } from "./unknown.js";
+import { addTraces, flowList, receives, traceData, word } from "./trace.js";
 
-export const VERSION = "0.12.0";
+export const VERSION = "0.13.0";
 const ORDER = { risk: 0, warn: 1, info: 2 };
 
 /**
@@ -63,6 +64,11 @@ export function scanFiles(files, { name = "system", human, vendorIds, ignores, c
   if (has(/(^|\/)CLAUDE\.md$/)) builtWith.push("Claude Code");
   if (has(/^\.github\/copilot-instructions\.md$/)) builtWith.push("GitHub Copilot");
   const system = (() => { try { return JSON.parse(files.find((x) => x.path === "package.json")?.text || "{}").name || name; } catch { return name; } })();
+  // Services in the code that are not on the vendor list: a person decides whether they get personal data.
+  const unknown = unknownServices(files.filter((f) => !marked.has(f.path) && !isDevConfig(f.path)), { custom: customVendors }).map((u) => {
+    const data = [...new Set(traces.filter((t) => t.kind === "vendor" && !t.vendor && t.to === u.name).flatMap((t) => t.data.map(word)))];
+    return data.length ? { ...u, receives: data } : u;
+  });
   const erasure = erasureMap(files, vendors.filter((v) => v.evidence.length));
   const yaml = buildYaml({ erasure, system, builtWith, tables, vendors, uploads, accounts: accountsFile ? accountsFile.path : null, findings, version: VERSION, human, ignores });
   const count = (s) => findings.filter((x) => x.severity === s).length;
@@ -76,6 +82,7 @@ export function scanFiles(files, { name = "system", human, vendorIds, ignores, c
     // Where personal data leaves the code and the way it took: file names, lines and names, never the code.
     flows: flowList(traces),
     uploads, accounts: accountsFile ? accountsFile.path : null,
+    unknown,
     // Where an account deletion reaches: per vendor that keeps a copy of the person, whether the code deletes it there.
     erasure: { deletePath: erasure.deletePath, vendors: erasure.map(({ vendor, name, keeps, reached, evidence }) => ({ vendor, name, keeps, reached, evidence })) },
   };

@@ -1,6 +1,6 @@
 {
   "name": "veritrail",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Checks the code Claude changes for new GDPR findings before it says it is done. Runs on your machine, no account, no network calls.",
   "author": { "name": "Veritrail", "url": "https://veritrail.eu" },
   "homepage": "https://veritrail.eu/docs/ai-hooks/",

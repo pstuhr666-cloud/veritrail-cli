@@ -113,7 +113,7 @@ Lines marked `# detected` are rewritten on every scan. Lines marked `# human` �
 
 **Correct a vendor** (self-hosted, EU region): add `# human` to `country`, `transfer` or `hosting`, and the rules use your value. A self-hosted Supabase (its own URL instead of `supabase.co`) and the EU regions of PostHog and Sentry are recognised from URLs in code and `.env` files.
 
-**Define your own vendor** – an internal API, a private SDK, a vendor the catalogue doesn't know. With `packages` or `urls` it is found in the code:
+**Define your own vendor** – an internal API, a private SDK, a vendor the catalogue doesn't know. With `packages` or `urls` it is found in the code; without them it is kept in the list as it is, for a vendor outside the code such as payroll. The scan lists services it does not know under *Services we do not know*:
 
 ```yaml
 vendors:
@@ -166,7 +166,7 @@ npx veritrail-cli scan --no-write --upload --project my-app
 ```
 
 - `--project` (or `VERITRAIL_PROJECT`) is the CLI project's name – a new name creates the project – or a project id. Letters, digits and `. _ - /`; other characters become `-`.
-- **What is sent:** the findings (rule, title, file path and line), the data map (vendors with the files they were found in, tables and columns with personal data, uploads, and the path personal data takes: file, line and the name used at each step) and `privacy.yaml`, plus the commit, branch and CI name. **Not sent:** your code. `--dry-run` prints the exact body instead of sending it.
+- **What is sent:** the findings (rule, title, file path and line), the data map (vendors with the files they were found in, tables and columns with personal data, uploads, and the path personal data takes: file, line and the name used at each step, and services Veritrail does not know: address or package name, file and line) and `privacy.yaml`, plus the commit, branch and CI name. **Not sent:** your code. `--dry-run` prints the exact body instead of sending it.
 - The token is read from `VERITRAIL_TOKEN` only, never from a flag, so it stays out of logs and shell history.
 - Upload from your default branch only, so monitoring follows what is released; scan pull requests without `--upload`.
 - The scan runs on your side, so the proof says so: its scanner line reads "Veritrail <version> (CLI)".

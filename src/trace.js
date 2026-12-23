@@ -14,7 +14,7 @@ const RULE = { log: "VT-LOG-001", storage: "VT-STORE-001", url: "VT-URL-001", ai
 const FOLLOWED = /\.((m|c)?(j|t)sx?|py|php|cs|rb)$/, GENERATED = /(^|\/)(migrations?|Migrations|db\/migrate|locale|lang|translations|stubs)\/.*\.(py|php|cs|rb)$|\.(Designer|g|generated)\.cs$|_pb2(_grpc)?\.py$/;
 const MAX_FLOWS = 100, MAX_STEPS = 8;
 const WORDS = { person: "person record", request: "form data", conversation: "what users write" };
-const word = (c) => WORDS[c] ?? c.replace(/_/g, " ");
+export const word = (c) => WORDS[c] ?? c.replace(/_/g, " ");
 const SPECIAL = /^(health|national_id|religion|ethnicity|sexual_orientation|political|union|biometric|genetic)$/;
 
 /** Every place where personal data leaves, with the way it took. Empty when there is no code in a language it can follow. */

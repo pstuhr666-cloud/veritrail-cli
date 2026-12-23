@@ -75,6 +75,11 @@ else if (flag("--json")) {
   for (const p of r.ignoreProblems) console.log(`${c("33", "!")} veritrail-ignore without a reason at ${p.file}${p.line ? ":" + p.line : ""} (${p.rules.join(", ")}) – add one after a colon; nothing was ignored.`);
   if (r.builtWith.length) console.log(`\n${c("1", "Built with")}  ${r.builtWith.join(", ")}`);
   console.log(`${r.builtWith.length ? "" : "\n"}${c("1", "Data map")}  ${r.activities} processing activities · ${r.vendors.length} vendors (${r.vendors.map((v) => v.name).join(", ") || "none"})`);
+  if (r.unknown.length) {
+    console.log(`\n${c("1", "Services we do not know")}  Is one of these a vendor that gets personal data? Add it under vendors: in privacy.yaml with custom: true.`);
+    for (const u of r.unknown.slice(0, 10)) console.log(`  ${c("33", "?")} ${u.name}  ${c("2", `${u.evidence[0].file}:${u.evidence[0].line}`)}${u.receives ? `  gets: ${u.receives.join(", ")}` : ""}`);
+    if (r.unknown.length > 10) console.log(`    … and ${r.unknown.length - 10} more (--json lists all)`);
+  }
   console.log(`${c("1", "Findings")}  ${c("31", r.counts.risk + " risk")} · ${c("33", r.counts.warn + " warn")} · ${c("36", r.counts.info + " info")}`);
   console.log(flag("--no-write") ? "" : `${c("32", "✓")} ${unchanged ? "privacy.yaml unchanged" : "wrote " + path.relative(process.cwd(), yamlFile)}`);
   console.log(c("2", `Run "npx veritrail-cli explain <rule>" for why and how to fix. ${((Date.now() - started) / 1000).toFixed(1)}s`));

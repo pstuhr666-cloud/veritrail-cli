@@ -40,7 +40,7 @@ export function parseHuman(text) {
   return { human, vendorIds, ignores, customVendors };
 }
 
-const unquote = (s) => String(s).replace(/^"(.*)"$/, "$1");
+const unquote = (s) => { if (/^".*"$/.test(s)) try { return JSON.parse(s); } catch { /* hand-written: take the quotes off */ } return String(s).replace(/^"(.*)"$/, "$1"); };
 /** "[a, b]" or "a" → ["a", "b"] */
 const listOf = (v) => (!v ? [] : String(v).replace(/^\[|\]$/g, "").split(",").map((x) => unquote(x.trim())).filter(Boolean));
 
@@ -102,7 +102,7 @@ export function buildYaml({ erasure = [], system, builtWith = [], tables, vendor
       for (const k of human.keys()) if (k.startsWith(`vendors:${v.id}.`)) used.add(k);
       // Defined by the team: written back as it was, with the evidence the scan found.
       L.push(`    custom: true   # human`);
-      for (const k of ["name", "purpose", "country", "transfer", "hosting", "dpa", "packages", "urls"]) if (v.fields[k] !== undefined) L.push(`    ${k}: ${/^\[/.test(v.fields[k]) ? v.fields[k] : q(v.fields[k])}   # human`);
+      for (const k of ["name", "purpose", "country", "transfer", "hosting", "receives", "dpa", "packages", "urls"]) if (v.fields[k] !== undefined) L.push(`    ${k}: ${/^\[/.test(v.fields[k]) ? v.fields[k] : q(v.fields[k])}   # human`);
       if (v.evidence[0]) L.push(`    evidence: ${q(`${v.evidence[0].file}:${v.evidence[0].line}`)}   # detected`);
       continue;
     }
