@@ -58,12 +58,12 @@ else if (flag("--json")) {
     const [col, label] = SEV[x.severity];
     console.log(`${c(col, label.padEnd(6))}  ${c("1", x.rule.padEnd(12))} ${x.title}`);
     console.log(`        ${c("2", x.file ? `${x.file}${x.line ? ":" + x.line : ""}` : "")}${x.file ? "  " : ""}${x.detail}`);
-    if (x.path) console.log(c("2", `        way: ${x.path.map((s) => `${s.file}:${s.line} ${s.label}`).join(" → ")}`));
+    if (x.path) console.log(c("2", `        path: ${x.path.map((s) => `${s.file}:${s.line} ${s.label}`).join(" → ")}`));
   }
   // Who receives personal data, as far as the way through the code shows (JavaScript and TypeScript).
   const out = r.flows.filter((x) => x.kind !== "log" && x.kind !== "storage");
   if (out.length) {
-    console.log(`\n${c("1", "Personal data to others")}  followed through the code; a way that is not found does not mean that no data is sent`);
+    console.log(`\n${c("1", "Personal data to others")}  followed through the code; a path that is not found does not mean that no data is sent`);
     for (const x of out.slice(0, 10)) console.log(`        ${x.data.join(", ")} → ${c("1", x.name)}  ${c("2", `${x.file}:${x.line}`)}`);
     if (out.length > 10) console.log(c("2", `        … and ${out.length - 10} more (--json lists all, with every step)`));
   }

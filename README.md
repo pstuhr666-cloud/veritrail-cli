@@ -166,14 +166,14 @@ npx veritrail-cli scan --no-write --upload --project my-app
 ```
 
 - `--project` (or `VERITRAIL_PROJECT`) is the CLI project's name – a new name creates the project – or a project id. Letters, digits and `. _ - /`; other characters become `-`.
-- **What is sent:** the findings (rule, title, file path and line), the data map (vendors with the files they were found in, tables and columns with personal data, uploads, and the way personal data takes: file, line and the name used at each step) and `privacy.yaml`, plus the commit, branch and CI name. **Not sent:** your code. `--dry-run` prints the exact body instead of sending it.
+- **What is sent:** the findings (rule, title, file path and line), the data map (vendors with the files they were found in, tables and columns with personal data, uploads, and the path personal data takes: file, line and the name used at each step) and `privacy.yaml`, plus the commit, branch and CI name. **Not sent:** your code. `--dry-run` prints the exact body instead of sending it.
 - The token is read from `VERITRAIL_TOKEN` only, never from a flag, so it stays out of logs and shell history.
 - Upload from your default branch only, so monitoring follows what is released; scan pull requests without `--upload`.
 - The scan runs on your side, so the proof says so: its scanner line reads "Veritrail <version> (CLI)".
 
 ## Limits
 
-- In JavaScript and TypeScript, personal data is followed through variables, functions and files to where it leaves (logs, browser storage, AI models, other companies), and the way is shown. It is not complete: a way that is not found does not mean that no data is sent. In other languages, recognition is based on names and patterns.
+- In JavaScript and TypeScript, personal data is followed through variables, functions and files to where it leaves (logs, browser storage, AI models, other companies), and the path is shown. It is not complete: a path that is not found does not mean that no data is sent. In other languages, recognition is based on names and patterns.
 - Browser storage and forms are checked in JavaScript/TypeScript only. Personal data in logs, tokens written to files and hard-coded passwords are checked in every supported language.
 - The cloud region of some services (e.g. a Supabase cloud project) is chosen in their dashboard and cannot be seen in the code – record it with `# human` in privacy.yaml.
 - Settings made only in a dashboard (e.g. Row Level Security switched on without a migration) are not visible.
