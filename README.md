@@ -4,7 +4,7 @@ Scan a code base for personal data flows and write `privacy.yaml` – the GDPR d
 Made for apps built with AI tools (Lovable, Bolt, Cursor, Claude Code, Copilot) and by hand.
 
 - **Runs locally.** Your code never leaves your machine. No account, no network calls – unless you add `--upload` (then only the findings and the data map are sent, see below).
-- **No dependencies.** Node 20 or newer.
+- **No dependencies.** Node 20 or newer. The parser that reads JavaScript and TypeScript is part of the package (cut out of TypeScript, Apache-2.0).
 - **Built for CI.** Exit code 1 when there are findings at or above `--fail-on`. JSON and SARIF output.
 - **Deterministic.** Rule-based, no AI: the same commit gives the same findings. A few hundred files take well under a second.
 
@@ -58,8 +58,8 @@ When Claude is about to finish, the plugin checks the code changed in the sessio
 {
   "version": 1,
   "hooks": {
-    "sessionStart": [{ "command": "npx --yes veritrail-cli@0.11 check --hook cursor", "timeout": 60 }],
-    "stop": [{ "command": "npx --yes veritrail-cli@0.11 check --hook cursor", "timeout": 60 }]
+    "sessionStart": [{ "command": "npx --yes veritrail-cli@0.12 check --hook cursor", "timeout": 60 }],
+    "stop": [{ "command": "npx --yes veritrail-cli@0.12 check --hook cursor", "timeout": 60 }]
   }
 }
 ```
@@ -141,7 +141,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pstuhr666-cloud/veritrail-cli@v0.11.1
+      - uses: pstuhr666-cloud/veritrail-cli@v0.12.0
         with:
           fail-on: risk            # risk, warn or never
           # project: my-app        # optional: upload to Veritrail (see below)
@@ -151,7 +151,7 @@ jobs:
 Ready-made pipelines for other CIs are in [`ci/`](ci/): [GitLab](ci/gitlab-ci.yml), [Bitbucket Pipelines](ci/bitbucket-pipelines.yml), [Azure Pipelines](ci/azure-pipelines.yml), [Jenkins](ci/Jenkinsfile) and the [GitHub workflow](ci/github-actions.yml). Each scans every pipeline and uploads only from the default branch. In any other CI:
 
 ```bash
-npx --yes veritrail-cli@0.11 scan --no-write --fail-on risk --sarif veritrail.sarif
+npx --yes veritrail-cli@0.12 scan --no-write --fail-on risk --sarif veritrail.sarif
 ```
 
 Exit codes: `0` nothing at or above `--fail-on`, `1` findings, `2` unknown command or rule, `3` the upload failed.
@@ -166,14 +166,14 @@ npx veritrail-cli scan --no-write --upload --project my-app
 ```
 
 - `--project` (or `VERITRAIL_PROJECT`) is the CLI project's name – a new name creates the project – or a project id. Letters, digits and `. _ - /`; other characters become `-`.
-- **What is sent:** the findings (rule, title, file path and line), the data map (vendors with the files they were found in, tables and columns with personal data, uploads) and `privacy.yaml`, plus the commit, branch and CI name. **Not sent:** your code. `--dry-run` prints the exact body instead of sending it.
+- **What is sent:** the findings (rule, title, file path and line), the data map (vendors with the files they were found in, tables and columns with personal data, uploads, and the way personal data takes: file, line and the name used at each step) and `privacy.yaml`, plus the commit, branch and CI name. **Not sent:** your code. `--dry-run` prints the exact body instead of sending it.
 - The token is read from `VERITRAIL_TOKEN` only, never from a flag, so it stays out of logs and shell history.
 - Upload from your default branch only, so monitoring follows what is released; scan pull requests without `--upload`.
 - The scan runs on your side, so the proof says so: its scanner line reads "Veritrail <version> (CLI)".
 
 ## Limits
 
-- Recognition is based on names and patterns, not full data flow analysis: a field called `x` that holds an email is not found.
+- In JavaScript and TypeScript, personal data is followed through variables, functions and files to where it leaves (logs, browser storage, AI models, other companies), and the way is shown. It is not complete: a way that is not found does not mean that no data is sent. In other languages, recognition is based on names and patterns.
 - Browser storage and forms are checked in JavaScript/TypeScript only. Personal data in logs, tokens written to files and hard-coded passwords are checked in every supported language.
 - The cloud region of some services (e.g. a Supabase cloud project) is chosen in their dashboard and cannot be seen in the code – record it with `# human` in privacy.yaml.
 - Settings made only in a dashboard (e.g. Row Level Security switched on without a migration) are not visible.

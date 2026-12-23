@@ -11,7 +11,7 @@ const result = scanFiles([toFile("supabase/migrations/001.sql", "create table pr
 test("upload body: only the result fields Veritrail stores, never file contents", () => {
   const b = uploadBody({ ...result, extra: "x" }, { project: "acme", commit: null, branch: "main", ci: "jenkins" });
   assert.deepEqual(Object.keys(b), ["project", "commit", "branch", "ci", "result"]);
-  assert.deepEqual(Object.keys(b.result).sort(), ["accounts", "activities", "builtWith", "erasure", "files", "findings", "ignoreProblems", "processing", "suppressed", "system", "uploads", "vendors", "version", "yaml"]);
+  assert.deepEqual(Object.keys(b.result).sort(), ["accounts", "activities", "builtWith", "erasure", "files", "findings", "flows", "ignoreProblems", "processing", "suppressed", "system", "uploads", "vendors", "version", "yaml"]);
   assert.ok(!JSON.stringify(b).includes("primary key"), "no source code in the body");
 });
 

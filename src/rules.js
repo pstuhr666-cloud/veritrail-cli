@@ -57,6 +57,12 @@ const isComment = (l) => /^\s*(\/\/|\*|\/\*|#|<!--|--)/.test(l);
 const SECRET_KEY = /(SECRET|PRIVATE|SERVICE_ROLE|PASSWORD|PASSWD|TOKEN|API_KEY|_KEY)\b/;
 const ENV_PLACEHOLDER = /^(your|my)[_-]?|^<.*>$|^\[.*\]$|x{4,}|\.\.\.|example|placeholder|changeme|change[_-]?me|dummy|fake|sample|redacted|todo|replace|insert|^\*+$|^(secret|password|token|key|test)$/i;
 const PUBLIC_KEY = /^(NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_)|PUBLISHABLE|ANON_KEY|_URL$|PROJECT_ID/;
+// Printing to the screen is not logging when the program is a command-line tool: the person who ran the command
+// asked to see that data. Real loggers (log., slog., logger., logging.) and stderr still count everywhere.
+const STDOUT = /^(print|println|fmt\.(print|printf|println)|System\.out\.|Console\.Write|puts|p|pp|var_dump|print_r|console\.(log|info))/i;
+const CLI_PATH = /(^|\/)(cmd|cli|commands?|bin|scripts?|tools?)\//i;
+const CLI_LIB = /spf13\/cobra|urfave\/cli|alecthomas\/kong|^\s*import\s+(click|typer|argparse)|from\s+(click|typer|argparse)\s+import|["'](commander|yargs|cac|meow|clipanion|@oclif\/core)["']|picocli|System\.CommandLine|\bthor\b|OptionParser/m;
+export const isCliOutput = (path, text, call) => STDOUT.test(call) && (CLI_PATH.test(path) || CLI_LIB.test(text));
 const f = (rule, file, line, detail) => ({ rule, severity: RULES[rule].severity, title: RULES[rule].title, file, line, detail });
 const CODE = /\.(m?[jt]sx?|cjs|vue|svelte|astro|py|rb|php|go|java|kt|scala|cs)$/;
 /** "firstName" → "first_name", "EmailAddress" → "email_address", so field names read the same in every language. */
@@ -317,11 +323,6 @@ export function runRules({ files, tables, vendors, existingVendorIds }) {
   // VT-LOG-001: logging calls with personal data
   // Logging calls in JavaScript, Python, Go, Java/Kotlin, C#, Ruby and PHP.
   const LOG = /\b(console\.(log|info|warn|error|debug)|[A-Za-z_]*logger\.(info|warn|warning|error|debug|trace|log|fatal|exception|critical)|log\.(info|warn|error|debug|trace|print|printf|println|fatal|fatalf)|print|println|logging\.(info|warning|error|debug)|fmt\.(print|printf|println|fprintf|fprintln)|slog\.(info|warn|error|debug)|System\.(out|err)\.(println|print|printf)|Console\.(WriteLine|Write)|_?logger\.Log(Information|Warning|Error|Debug|Trace|Critical)|Log\.(Information|Warning|Error|Debug|Verbose|Fatal)|Rails\.logger\.(info|warn|error|debug)|error_log|var_dump|print_r|Log::(info|warning|error|debug))\s*\(|^\s*(puts|p|pp)\s+(?=[\w"'])/i;
-  // Printing to the screen is not logging when the program is a command-line tool: the person who ran the command
-  // asked to see that data. Real loggers (log., slog., logger., logging.) and stderr still count everywhere.
-  const STDOUT = /^(print|println|fmt\.(print|printf|println)|System\.out\.|Console\.Write|puts|p|pp|var_dump|print_r|console\.(log|info))/i;
-  const CLI_PATH = /(^|\/)(cmd|cli|commands?|bin|scripts?|tools?)\//i;
-  const CLI_LIB = /spf13\/cobra|urfave\/cli|alecthomas\/kong|^\s*import\s+(click|typer|argparse)|from\s+(click|typer|argparse)\s+import|["'](commander|yargs|cac|meow|clipanion|@oclif\/core)["']|picocli|System\.CommandLine|\bthor\b|OptionParser/m;
   for (const x of code) {
     if (isTestFile(x.path)) continue;
     const formContext = /req(uest)?\.body|formData|\.json\(\)|email/i.test(x.text);

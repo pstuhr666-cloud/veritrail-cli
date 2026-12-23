@@ -4,8 +4,9 @@ import { erasureMap, runRules } from "./rules.js";
 import { isDevConfig } from "./files.js";
 import { buildYaml, parseHuman } from "./privacy-yaml.js";
 import { applySuppressions } from "./suppress.js";
+import { addTraces, flowList, receives, traceData } from "./trace.js";
 
-export const VERSION = "0.10.1";
+export const VERSION = "0.11.0";
 const ORDER = { risk: 0, warn: 1, info: 2 };
 
 /**
@@ -47,8 +48,11 @@ export function scanFiles(files, { name = "system", human, vendorIds, ignores, c
     const m = l.match(/storage\s*\.from\(\s*["'`]([\w-]+)["'`]\s*\)\s*\.(upload|createSignedUploadUrl|uploadToSignedUrl)/) || (/\.(upload|createSignedUploadUrl|uploadToSignedUrl)\(/.test(l) && (x.lines[i - 1] || "").match(/storage\s*\.from\(\s*["'`]([\w-]+)["'`]/));
     if (m && !uploads.some((u) => u.bucket === m[1])) uploads.push({ bucket: m[1], source: `${x.path}:${i + 1}`, removed: files.some((y) => /storage[\s\S]{0,80}\.remove\(/.test(y.text)) });
   });
+  // The way the data takes through JavaScript/TypeScript, also across files.
+  const traces = traceData(files, { vendors });
+  for (const v of vendors) { const r = receives(v.id, traces); if (r) v.receives = r; }
   // Decisions recorded in the code or privacy.yaml (with a reason) take a finding out of the open list.
-  const { kept: findings, suppressed, problems: ignoreProblems } = applySuppressions(runRules({ files, tables, vendors: vendors.filter((v) => v.evidence.length), existingVendorIds: vendorIds }), files, ignores);
+  const { kept: findings, suppressed, problems: ignoreProblems } = applySuppressions(addTraces(runRules({ files, tables, vendors: vendors.filter((v) => v.evidence.length), existingVendorIds: vendorIds }), traces), files, ignores);
   findings.sort((a, b) => ORDER[a.severity] - ORDER[b.severity] || a.rule.localeCompare(b.rule));
   const builtWith = [];
   const has = (re) => files.some((x) => re.test(x.path));
@@ -67,8 +71,10 @@ export function scanFiles(files, { name = "system", human, vendorIds, ignores, c
     version: VERSION, system, builtWith, files: files.length, findings, yaml, suppressed, ignoreProblems,
     counts: { risk: count("risk"), warn: count("warn"), info: count("info") },
     activities: personal.length + uploads.length + (accountsFile ? 1 : 0),
-    vendors: vendors.map((v) => ({ id: v.id, name: v.name, country: v.country, transfer: v.transfer, category: v.category, evidence: v.evidence, ...(v.hosting ? { hosting: v.hosting } : {}), ...(v.custom ? { custom: true } : {}) })),
+    vendors: vendors.map((v) => ({ id: v.id, name: v.name, country: v.country, transfer: v.transfer, category: v.category, evidence: v.evidence, ...(v.hosting ? { hosting: v.hosting } : {}), ...(v.receives ? { receives: v.receives } : {}), ...(v.custom ? { custom: true } : {}) })),
     processing: tables.filter((t) => t.personal).map((t) => ({ table: t.name, rls: t.rls, fields: t.fields.map((x) => ({ column: x.column, category: x.pii.category })) })),
+    // Where personal data leaves the code and the way it took: file names, lines and names, never the code.
+    flows: flowList(traces),
     uploads, accounts: accountsFile ? accountsFile.path : null,
     // Where an account deletion reaches: per vendor that keeps a copy of the person, whether the code deletes it there.
     erasure: { deletePath: erasure.deletePath, vendors: erasure.map(({ vendor, name, keeps, reached, evidence }) => ({ vendor, name, keeps, reached, evidence })) },

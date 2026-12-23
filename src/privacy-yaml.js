@@ -109,6 +109,7 @@ export function buildYaml({ erasure = [], system, builtWith = [], tables, vendor
     const own = (k) => human.get(`vendors:${v.id}.${k}`);
     L.push(`    name: ${q(v.name)}   # detected`);
     L.push(`    purpose: ${v.category}   # detected`);
+    if (v.receives) L.push(`    receives: ${list(v.receives.data)}   # detected – traced to ${v.receives.file}:${v.receives.line}; there may be more`);
     // Country, transfer and hosting can be corrected by people (a self-hosted or EU instance): add "# human".
     const home = !v.hosting && choosableRegion(v.country);
     L.push(own("country") ? `    country: ${own("country")}   # human`

@@ -8,7 +8,7 @@ pipeline {
           sh '''
             UPLOAD=""
             if [ "${BRANCH_NAME:-main}" = "main" ]; then UPLOAD="--upload --project ${JOB_NAME%%/*}"; fi
-            npx --yes veritrail-cli@0.11 scan --no-write --fail-on risk --sarif veritrail.sarif $UPLOAD
+            npx --yes veritrail-cli@0.12 scan --no-write --fail-on risk --sarif veritrail.sarif $UPLOAD
           '''
         }
       }

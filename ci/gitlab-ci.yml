@@ -8,7 +8,7 @@ veritrail:
   script:
     - |
       if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && [ -n "$VERITRAIL_TOKEN" ]; then UPLOAD="--upload"; fi
-      npx --yes veritrail-cli@0.11 scan --no-write --fail-on risk --sarif gl-veritrail.sarif $UPLOAD
+      npx --yes veritrail-cli@0.12 scan --no-write --fail-on risk --sarif gl-veritrail.sarif $UPLOAD
   artifacts:
     when: always
     paths: [gl-veritrail.sarif]
