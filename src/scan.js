@@ -6,7 +6,7 @@ import { buildYaml, parseHuman } from "./privacy-yaml.js";
 import { applySuppressions } from "./suppress.js";
 import { addTraces, flowList, receives, traceData } from "./trace.js";
 
-export const VERSION = "0.11.0";
+export const VERSION = "0.12.0";
 const ORDER = { risk: 0, warn: 1, info: 2 };
 
 /**
@@ -48,7 +48,7 @@ export function scanFiles(files, { name = "system", human, vendorIds, ignores, c
     const m = l.match(/storage\s*\.from\(\s*["'`]([\w-]+)["'`]\s*\)\s*\.(upload|createSignedUploadUrl|uploadToSignedUrl)/) || (/\.(upload|createSignedUploadUrl|uploadToSignedUrl)\(/.test(l) && (x.lines[i - 1] || "").match(/storage\s*\.from\(\s*["'`]([\w-]+)["'`]/));
     if (m && !uploads.some((u) => u.bucket === m[1])) uploads.push({ bucket: m[1], source: `${x.path}:${i + 1}`, removed: files.some((y) => /storage[\s\S]{0,80}\.remove\(/.test(y.text)) });
   });
-  // The way the data takes through JavaScript/TypeScript, also across files.
+  // The way the data takes through the code, also across files.
   const traces = traceData(files, { vendors });
   for (const v of vendors) { const r = receives(v.id, traces); if (r) v.receives = r; }
   // Decisions recorded in the code or privacy.yaml (with a reason) take a finding out of the open list.

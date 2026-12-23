@@ -173,7 +173,7 @@ npx veritrail-cli scan --no-write --upload --project my-app
 
 ## Limits
 
-- In JavaScript and TypeScript, personal data is followed through variables, functions and files to where it leaves (logs, browser storage, AI models, other companies), and the path is shown. It is not complete: a path that is not found does not mean that no data is sent. In other languages, recognition is based on names and patterns.
+- In JavaScript, TypeScript, Python, PHP, C# and Ruby, personal data is followed through variables, functions and files to where it leaves (logs, browser storage, AI models, other companies), and the path is shown. It is not complete: a path that is not found does not mean that no data is sent. In Go, Java and Kotlin, recognition is based on names and patterns.
 - Browser storage and forms are checked in JavaScript/TypeScript only. Personal data in logs, tokens written to files and hard-coded passwords are checked in every supported language.
 - The cloud region of some services (e.g. a Supabase cloud project) is chosen in their dashboard and cannot be seen in the code – record it with `# human` in privacy.yaml.
 - Settings made only in a dashboard (e.g. Row Level Security switched on without a migration) are not visible.

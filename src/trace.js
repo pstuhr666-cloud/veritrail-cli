@@ -1,25 +1,30 @@
 import { project } from "./flow.js";
+import { projectLang } from "./flow-lang.js";
 import { isTestFile } from "./files.js";
 import { RULES, isCliOutput } from "./rules.js";
 import { VENDORS } from "./vendors.js";
 
-// The way personal data takes through the code, for JavaScript and TypeScript (flow.js): added to the findings the
+// The way personal data takes through the code, for JavaScript and TypeScript (flow.js) and
+// for Python, PHP, C# and Ruby (flow-lang.js): added to the findings the
 // rules made, as new findings where the rules saw nothing, and as recipients in the data map. Only file names, line
 // numbers and names from the code are kept, never the code itself or text in it.
 // A way that is not found means exactly that. It never means that no data goes there.
 
 const RULE = { log: "VT-LOG-001", storage: "VT-STORE-001", url: "VT-URL-001", ai: "VT-AI-001" };
+const FOLLOWED = /\.((m|c)?(j|t)sx?|py|php|cs|rb)$/, GENERATED = /(^|\/)(migrations?|Migrations|db\/migrate|locale|lang|translations|stubs)\/.*\.(py|php|cs|rb)$|\.(Designer|g|generated)\.cs$|_pb2(_grpc)?\.py$/;
 const MAX_FLOWS = 100, MAX_STEPS = 8;
 const WORDS = { person: "person record", request: "form data", conversation: "what users write" };
 const word = (c) => WORDS[c] ?? c.replace(/_/g, " ");
 const SPECIAL = /^(health|national_id|religion|ethnicity|sexual_orientation|political|union|biometric|genetic)$/;
 
-/** Every place where personal data leaves, with the way it took. Empty when there is no JavaScript/TypeScript. */
+/** Every place where personal data leaves, with the way it took. Empty when there is no code in a language it can follow. */
 export function traceData(files, { vendors = [], limitMs } = {}) {
-  const code = files.filter((f) => /\.(m|c)?(j|t)sx?$/.test(f.path) && !isTestFile(f.path));
+  const code = files.filter((f) => FOLLOWED.test(f.path) && !GENERATED.test(f.path) && !isTestFile(f.path));
   if (!code.length) return [];
-  let found;
-  try { found = project([...code, ...files.filter((f) => /(^|\/)(ts|js)config[\w.]*\.json$/.test(f.path))], { ai: vendors.some((v) => v.category === "ai"), limitMs }); } catch { return []; } // e.g. code nested too deep to follow
+  const script = code.filter((f) => /\.(m|c)?(j|t)sx?$/.test(f.path)), rest = code.filter((f) => !/\.(m|c)?(j|t)sx?$/.test(f.path)), opts = { ai: vendors.some((v) => v.category === "ai"), limitMs }, found = [];
+  // Each on its own: code nested too deep to follow in one language must not hide what is found in another.
+  if (script.length) try { found.push(...project([...script, ...files.filter((f) => /(^|\/)(ts|js)config[\w.]*\.json$/.test(f.path))], opts)); } catch { /* left out */ }
+  if (rest.length) try { found.push(...projectLang(rest, opts)); } catch { /* left out */ }
   const text = new Map(code.map((f) => [f.path, f.text]));
   const by = new Map();
   for (const x of found) {

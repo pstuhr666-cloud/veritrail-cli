@@ -60,7 +60,7 @@ else if (flag("--json")) {
     console.log(`        ${c("2", x.file ? `${x.file}${x.line ? ":" + x.line : ""}` : "")}${x.file ? "  " : ""}${x.detail}`);
     if (x.path) console.log(c("2", `        path: ${x.path.map((s) => `${s.file}:${s.line} ${s.label}`).join(" → ")}`));
   }
-  // Who receives personal data, as far as the way through the code shows (JavaScript and TypeScript).
+  // Who receives personal data, as far as the way through the code shows (not Go, Java and Kotlin).
   const out = r.flows.filter((x) => x.kind !== "log" && x.kind !== "storage");
   if (out.length) {
     console.log(`\n${c("1", "Personal data to others")}  followed through the code; a path that is not found does not mean that no data is sent`);

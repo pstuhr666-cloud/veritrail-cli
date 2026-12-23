@@ -365,7 +365,7 @@ function rules({ files, tables, vendors, existingVendorIds }) {
       if (cliOutput && STDOUT.test(call)) return;
       // The whole call, also when its arguments continue on the next lines (until the brackets close, at most 8 lines).
       let raw = l.slice(l.indexOf(m[0]) + m[0].length);
-      const callText = l.slice(l.indexOf(m[0])).replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "");
+      const callText = l.slice(l.indexOf(m[0])).replace(/(["'`])(?:\\.|(?!\1)[^\\\n])*\1/g, "");
       for (let j = i + 1, depth = (callText.match(/\(/g) || []).length - (callText.match(/\)/g) || []).length; depth > 0 && j < Math.min(x.lines.length, i + 8); j++) {
         raw += " " + x.lines[j];
         depth += (x.lines[j].match(/\(/g) || []).length - (x.lines[j].match(/\)/g) || []).length;
@@ -379,7 +379,7 @@ function rules({ files, tables, vendors, existingVendorIds }) {
       // Values interpolated into the message: \`${user.email}\`, f"{user.email}", $"{user.Email}", "#{user.email}".
       const inside = [...raw.matchAll(/[$#]?\{\s*([A-Za-z_][\w.]*)\s*\}/g)].map((x) => x[1]);
       // Strings out, and counts: len(users), count($rows), users.length say how many, not who.
-      const args = raw.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "").replace(/([{,]\s*)[A-Za-z_$][\w$]*\s*:(?!:)/g, "$1").replace(/\b(len|count|cap|size|sizeof)\s*\([^()]*\)/gi, "").replace(/[\w.]+\.(length|size|count)\b(\(\))?/g, "");
+      const args = raw.replace(/(["'`])(?:\\.|(?!\1)[^\\\n])*\1/g, "").replace(/([{,]\s*)[A-Za-z_$][\w$]*\s*:(?!:)/g, "$1").replace(/\b(len|count|cap|size|sizeof)\s*\([^()]*\)/gi, "").replace(/[\w.]+\.(length|size|count)\b(\(\))?/g, "");
       // Java/Kotlin getters read as fields: patient.getDiagnosis() → patient.diagnosis
       const getters = [...raw.matchAll(/\b([a-z_]\w*)\.(?:get|is)([A-Z]\w*)\(\)/g)].map((x) => `${x[1]}.${x[2][0].toLowerCase()}${x[2].slice(1)}`);
       // Keys read from request data or hashes: params[:email], $request['email'], data["phone"], request.POST['email'].

@@ -6,40 +6,43 @@ import { classifyField, isPersonObject } from "./pii.js";
 import { VENDORS } from "./vendors.js";
 const K = ts.SyntaxKind;
 
-const snake = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
-const NOT_DATA = /(^|_)(id|ids|uuid|key|count|length|size|status|type|valid|verified|error|errors|enabled|sent|exists|template|subject|label|placeholder|regex|schema|config|service|provider|url|path|token|hash|hashed|masked)$|^(is|has|should|can|show|set|on|handle|send|get|validate|use|no|with)_/;
+export const snake = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+const NOT_DATA = /(^|_)(id|ids|uuid|key|count|length|size|status|types?|kinds?|valid|verified|error|errors|enabled|sent|exists|template|subject|label|placeholder|regex|schema|config|service|provider|url|path|token|hash|hashed|masked)$|^(is|has|should|can|show|set|on|handle|send|get|validate|use|no|with)_/;
 const NOT_PERSON = /^(tool|file|pkg|package|project|repo|repository|vendor|rule|bucket|table|column|field|event|err|error|e|cmd|command|step|job|task|key|model|route|page|component|module|product|item|category|plan|tag|role|team|org|organization|company|city|country|store|shop|game|room|channel|template|node|el|element|input|target|env|config|options|props|theme|icon|process|window|document|navigator|constructor|class|func|fn|voice|agent|course|lesson|skill|technology|service|workflow|server|network|token|chain|wallet)s?$/i;
-const TALK = /^(messages|message|user_?message|prompt|user_?prompt|user_?input|input|conversation|chat|chat_?history|history|transcript|question|query|content)$/i;
-const CONTAINER = /^(data|body|user|users|profile|profiles|session|result|results|rows|row|items|item|record|records|payload|values|form|current|value|json|docs|list)$/i;
+export const TALK = /^(messages|message|user_?message|prompt|user_?prompt|user_?input|input|conversation|chat|chat_?history|history|transcript|question|query|content)$/i;
+export const CONTAINER = /^(data|body|user|users|profile|profiles|session|result|results|rows|row|items|item|record|records|payload|values|form|current|value|json|docs|list)$/i;
 /** These calls hand the data on in the same or another shape. Any other unknown call is assumed to return something else. */
 const KEEPS = /^(stringify|parse|String|toString|toLowerCase|toUpperCase|trim|trimStart|trimEnd|concat|join|slice|substring|substr|split|replace|replaceAll|normalize|encodeURIComponent|encodeURI|assign|filter|find|sort|reverse|flat|at|pop|shift|entries|values|from|fromEntries|padStart|padEnd|structuredClone|cloneDeep|render|renderAsync|renderToStaticMarkup|then|json|text|formData|data|parseAsync|safeParse|append|convertToCoreMessages|convertToModelMessages|useMemo|useRef|useState)$/;
 /** Hashing, masking and encrypting ends the trail. */
-const CLEANS = /mask|redact|hash|encrypt|anonym|pseudonym|scrub|obfuscat|digest|sanitizeLog/i;
+export const CLEANS = /mask|redact|hash|encrypt|anonym|pseudonym|scrub|obfuscat|digest|sanitizeLog/i;
 const HTTP = /^(fetch|ky|got|axios|\$fetch|ofetch)$/, VERB = /^(get|post|put|patch|request|delete)$/;
 const GEN = /(chat\.completions\.(create|stream)|responses\.create|messages\.(create|stream)|embeddings\.create|completions\.create|createChatCompletion|createCompletion|generateContent(Stream)?|sendMessage(Stream)?)$/, GEN_FN = /^(generateText|streamText|generateObject|streamObject|embed|embedMany)$/;
 const LOG = /^(console\.(log|info|warn|error|debug|table|dir)|(\w*\.)?(\w*[lL]og(ger)?)\.(info|warn|warning|error|debug|trace|log|fatal))$/;
 
 const byPackage = (p) => VENDORS.find((v) => v.packages?.some((x) => x === p || p.startsWith(x + "/")) || v.prefixes?.some((x) => p.startsWith(x)));
-const byHost = (h) => VENDORS.find((v) => v.urls?.some((u) => h === u || h.endsWith("." + u) || (h + "/").startsWith(u)));
+export const byHost = (h) => VENDORS.find((v) => v.urls?.some((u) => h === u || h.endsWith("." + u) || (h + "/").startsWith(u)));
 
 // A value: labels = personal data in it; fields = the same per property, when known; str = its fixed text, when known.
-const val = (labels = [], extra = {}) => ({ labels: new Map(labels.map((l) => [l.id, l])), ...extra });
-const NONE = val();
-const merge = (a, b) => {
+export const val = (labels = [], extra = {}) => ({ labels: new Map(labels.map((l) => [l.id, l])), ...extra });
+export const NONE = val();
+/** What else a value can be: fixed text, a vendor's client, a function … (the last ones only in flow-lang.js). */
+const ALSO = ["str", "vendor", "supa", "fn", "setter", "inst", "cls", "mod", "base", "attr"];
+export const merge = (a, b) => {
   if (a === b || b === NONE) return a; if (a === NONE) return b;
-  const out = { labels: new Map([...b.labels, ...a.labels]), str: a.str ?? b.str, vendor: a.vendor ?? b.vendor, supa: a.supa ?? b.supa, fn: a.fn ?? b.fn, setter: a.setter ?? b.setter, form: a.form || b.form };
+  const out = { labels: new Map([...b.labels, ...a.labels]), form: a.form || b.form };
+  for (const k of ALSO) out[k] = a[k] ?? b[k];
   if (a.fields || b.fields) { out.fields = new Map(a.fields); for (const [k, v] of b.fields ?? []) out.fields.set(k, out.fields.has(k) ? merge(out.fields.get(k), v) : v); }
   if (out.labels.size > 40) out.labels = new Map([...out.labels].slice(0, 40));
   return out;
 };
 /** All data in a value, including its properties. */
-const all = (v, depth = 0) => { const m = new Map(v.labels); if (v.fields && depth < 5) for (const f of v.fields.values()) for (const [k, l] of all(f, depth + 1)) if (!m.has(k)) m.set(k, l); return m; };
-const size = (v, d = 0) => v.labels.size + (v.str ? 1 : 0) + (v.vendor ? 1 : 0) + (v.supa ? 1 : 0) + (v.fn ? 1 : 0) + (v.setter ? 1 : 0) + (v.fields && d < 5 ? [...v.fields.values()].reduce((n, f) => n + 1 + size(f, d + 1), 0) : 0);
+export const all = (v, depth = 0) => { const m = new Map(v.labels); if (v.fields && depth < 5) for (const f of v.fields.values()) for (const [k, l] of all(f, depth + 1)) if (!m.has(k)) m.set(k, l); return m; };
+export const size = (v, d = 0) => v.labels.size + ALSO.reduce((n, k) => n + (v[k] ? 1 : 0), 0) + (v.fields && d < 5 ? [...v.fields.values()].reduce((n, f) => n + 1 + size(f, d + 1), 0) : 0);
 
 /** Is everything in b already in a? Then merging them teaches nothing, and the costly merge can be left out. */
-const covers = (a, b, d = 0) => {
+export const covers = (a, b, d = 0) => {
   if (a === b || b === NONE) return true;
-  for (const k of ["str", "vendor", "supa", "fn", "setter"]) if (b[k] != null && a[k] == null) return false;
+  for (const k of ALSO) if (b[k] != null && a[k] == null) return false;
   for (const k of b.labels.keys()) if (!a.labels.has(k)) return false;
   if (b.fields) for (const [k, f] of b.fields) { const g = a.fields?.get(k); if (!g || (d < 5 && !covers(g, f, d + 1))) return false; }
   return true;
@@ -51,6 +54,24 @@ const COMPANY = /(^|_)(settings?|site|company|business|organi[sz]ation|org|hotel
 const PERSONAL_NEAR = /^(e_?mail|phone|telephone|tel|mobile|message|password|first_?name|last_?name|address|age|gender|birth\w*|dob|\w+_(email|phone))$/i, MACHINE_NEAR = /(private_?key|client_?secret|api_?key|service_?account)|^(owner|repo|branch)$/i;
 /** The app's own endpoints that answer with a person. */
 const PERSON_API = /\/(login|log-in|signin|sign-in|register|signup|sign-up|me|users?|profiles?|account|customers?|patients?|members?|contacts?)(\/|\?|$|\{)/i;
+
+/** What kind of personal data a name stands for, or null. base: what it is a part of; near: is such a name next to it? */
+export function category(name, { base, isPerson = false, near, text }) {
+  const s = snake(name); if (/^[A-Z][A-Z0-9_]+$/.test(name) || NOT_DATA.test(s)) return null;
+  const c = classifyField(name); if (!c || c.category === "credentials") return null;
+  // A bare "name", an "address" of a machine and a person's reference say too little on their own.
+  if (near(MACHINE_NEAR) || (s === "client_email" && /private_key|service_account/i.test(text))) return null;
+  if (/^(name|display_name|nom)$/.test(s) && !isPerson && !near(PERSONAL_NEAR) && !(base && (isPersonObject(base) || /user|author|customer|patient|member|contact|profile/i.test(base)))) return null;
+  if (base && /user_?agent/i.test(base)) return null;
+  if (base && NOT_PERSON.test(base) && !/^(input|target|e|event|item)$/i.test(base)) return null;
+  // The name of an error, checked as one in this file: e instanceof Error, catch (e).
+  if (s === "name" && /^\w+$/.test(base ?? "") && new RegExp(`\\b${base}\\s+instanceof\\s+\\w*Error|catch\\s*\\(\\s*${base}\\b`).test(text)) return null;
+  if (c.category === "patient_ref") return null;
+  if (/^(phone|email|address|name|location)$/.test(c.category) && (COMPANY.test(snake(base ?? "")) || COMPANY.test(s))) return null;
+  // An address or a position is personal only when something says whose it is: a person, a form about one, the browser's own position.
+  if (/^(address|location)$/.test(c.category) && !isPerson && !(base && (isPersonObject(base) || /user|customer|patient|member|contact|profile|employee|guest|applicant|tenant|resident|shipping|billing|^coords$|^position$/i.test(base))) && !near(/^(e_?mail|phone|first_?name|last_?name|full_?name|birth\w*|dob|\w+_(email|phone))$/i)) return null;
+  return c.category;
+}
 
 /** One file on its own (step A). */
 export const flows = (path, text, opts) => project([{ path, text }], opts);
@@ -158,19 +179,8 @@ function analyse(path, text, world) {
   /** What an imported name is, asked in the file it comes from. */
   const imported = (b) => { if (!b.take || b.v.vendor) { if (!b.take || !/^[.@~]/.test(b.from)) return b.v; } const m = world.resolve(path, b.from); if (!m) return b.v; const v = m.give(b.take); return v === NONE ? b.v : v; };
   const byName = (name, node, base, isPerson = false) => {
-    const s = snake(name); if (/^[A-Z][A-Z0-9_]+$/.test(name) || NOT_DATA.test(s)) return null;
-    const c = classifyField(name); if (!c || c.category === "credentials") return null;
-    // A bare "name", an "address" of a machine and a person's reference say too little on their own.
-    if (near(node, MACHINE_NEAR) || (s === "client_email" && /private_key|service_account/i.test(text))) return null;
-    if (/^(name|display_name|nom)$/.test(s) && !isPerson && !near(node, PERSONAL_NEAR) && !(base && (isPersonObject(base) || /user|author|customer|patient|member|contact|profile/i.test(base)))) return null;
-    if (base && NOT_PERSON.test(base) && !/^(input|target|e|event|item)$/i.test(base)) return null;
-    // The name of an error, checked as one in this file: e instanceof Error, catch (e).
-    if (s === "name" && /^\w+$/.test(base ?? "") && new RegExp(`\\b${base}\\s+instanceof\\s+\\w*Error|catch\\s*\\(\\s*${base}\\b`).test(text)) return null;
-    if (c.category === "patient_ref") return null;
-    if (/^(phone|email|address|name|location)$/.test(c.category) && (COMPANY.test(snake(base ?? "")) || COMPANY.test(s))) return null;
-    // An address or a position is personal only when something says whose it is: a person, a form about one, the browser's own position.
-    if (/^(address|location)$/.test(c.category) && !isPerson && !(base && (isPersonObject(base) || /user|customer|patient|member|contact|profile|employee|guest|applicant|tenant|resident|shipping|billing|^coords$|^position$/i.test(base))) && !near(node, /^(e_?mail|phone|first_?name|last_?name|full_?name|birth\w*|dob|\w+_(email|phone))$/i)) return null;
-    return source(c.category, base ? `${base}.${name}` : name, node);
+    const cat = category(name, { base, isPerson, text, near: (re) => near(node, re) }); if (!cat) return null;
+    return source(cat, base ? `${base}.${name}` : name, node);
   };
   const step = (v, node, note) => { // remember the way: one step per place the data was handed on
     const one = (l) => { const last = l.path.at(-1), line = lineOf(node); return (last.line === line && last.file === path) || l.path.length > 9 ? l : { ...l, path: [...l.path, { file: path, line, text: note }] }; };
