@@ -1,5 +1,6 @@
 // Vendor catalogue: who receives data, where the company is, and the transfer basis.
-// transfer: "eu" = EU/EEA company, "dpf" = certified under the EU-US Data Privacy Framework (verified list),
+// transfer: "eu" = EU/EEA company, "dpf" = certified under the EU-US Data Privacy Framework (verified list, last checked 26 December 2026;
+//           certifications run out and are renewed every year, so check again),
 //           "check" = non-EU company – check the DPF list or sign SCCs before relying on it,
 //           "local" = a device on the user's own network (no transfer, but someone else may see or hear the data).
 // subjects: "children" when the source is known to hold data about children (stricter rules, Art. 8 and recital 38).
@@ -10,11 +11,11 @@ export const VENDORS = [
   // Databases, backends and hosting
   { id: "supabase", name: "Supabase", country: "US (EU region selectable)", transfer: "check", category: "database", packages: ["@supabase/supabase-js", "@supabase/ssr", "@supabase/auth-helpers-nextjs", "supabase"], env: ["SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL", "VITE_SUPABASE_URL"] },
   { id: "firebase", name: "Google Firebase", country: "US", transfer: "dpf", category: "database", packages: ["firebase", "firebase-admin"], urls: [".firebaseio.com", "fcm.googleapis.com", "firestore.googleapis.com"] },
-  { id: "vercel", name: "Vercel", country: "US", transfer: "check", category: "hosting", files: ["vercel.json"], packages: ["@vercel/analytics", "@vercel/speed-insights", "@vercel/blob", "@vercel/kv", "@vercel/postgres"] },
-  { id: "netlify", name: "Netlify", country: "US", transfer: "check", category: "hosting", files: ["netlify.toml"] },
+  { id: "vercel", name: "Vercel", country: "US", transfer: "dpf", category: "hosting", files: ["vercel.json"], packages: ["@vercel/analytics", "@vercel/speed-insights", "@vercel/blob", "@vercel/kv", "@vercel/postgres"] },
+  { id: "netlify", name: "Netlify", country: "US", transfer: "dpf", category: "hosting", files: ["netlify.toml"] },
   { id: "aws", name: "Amazon Web Services", country: "US (EU regions available)", transfer: "dpf", category: "hosting", prefixes: ["@aws-sdk/"], packages: ["aws-sdk"] },
-  { id: "neon", name: "Neon", country: "US", transfer: "check", category: "database", packages: ["@neondatabase/serverless"], urls: [".aws.neon.tech", ".azure.neon.tech"] },
-  { id: "planetscale", name: "PlanetScale", country: "US", transfer: "check", category: "database", packages: ["@planetscale/database"], urls: [".psdb.cloud"] },
+  { id: "neon", name: "Neon", country: "US", transfer: "dpf", category: "database", packages: ["@neondatabase/serverless"], urls: [".aws.neon.tech", ".azure.neon.tech"] },
+  { id: "planetscale", name: "PlanetScale", country: "US", transfer: "dpf", category: "database", packages: ["@planetscale/database"], urls: [".psdb.cloud"] },
   { id: "mongodb", name: "MongoDB Atlas", country: "US (EU regions available)", transfer: "check", category: "database", packages: ["mongodb", "mongoose"], urls: [".mongodb.net"] },
   { id: "hetzner", name: "Hetzner", country: "DE", transfer: "eu", category: "hosting" },
   // Payments
@@ -22,16 +23,16 @@ export const VENDORS = [
   { id: "mollie", name: "Mollie", country: "NL", transfer: "eu", category: "payments", packages: ["@mollie/api-client"], urls: ["api.mollie.com"] },
   { id: "paypal", name: "PayPal", country: "LU/US", transfer: "check", category: "payments", prefixes: ["@paypal/"], urls: ["api-m.paypal.com", "api-m.sandbox.paypal.com", "paypal.com/sdk/js"] },
   // Email
-  { id: "resend", name: "Resend", country: "US", transfer: "check", urls: ["api.resend.com"], category: "email", packages: ["resend"], env: ["RESEND_API_KEY"] },
+  { id: "resend", name: "Resend", country: "US", transfer: "dpf", urls: ["api.resend.com"], category: "email", packages: ["resend"], env: ["RESEND_API_KEY"] },
   { id: "sendgrid", name: "Twilio SendGrid", country: "US", transfer: "dpf", category: "email", packages: ["@sendgrid/mail"], urls: ["api.sendgrid.com", "smtp.sendgrid.net"] },
   { id: "postmark", name: "Postmark", country: "US", transfer: "check", category: "email", packages: ["postmark"], urls: ["api.postmarkapp.com", "smtp.postmarkapp.com"] },
-  { id: "mailgun", name: "Mailgun", country: "US (EU region available)", transfer: "check", category: "email", packages: ["mailgun.js", "mailgun-js"], urls: ["api.mailgun.net", "api.eu.mailgun.net", "smtp.mailgun.org"] },
+  { id: "mailgun", name: "Mailgun", country: "US (EU region available)", transfer: "dpf", category: "email", packages: ["mailgun.js", "mailgun-js"], urls: ["api.mailgun.net", "api.eu.mailgun.net", "smtp.mailgun.org"] },
   { id: "brevo", name: "Brevo", country: "FR", transfer: "eu", category: "email", packages: ["@getbrevo/brevo", "sib-api-v3-sdk"], urls: ["api.brevo.com", "api.sendinblue.com", "smtp-relay.brevo.com"], env: ["BREVO_API_KEY", "SENDINBLUE_API_KEY"] },
   { id: "mailchimp", name: "Mailchimp (Intuit)", country: "US", transfer: "dpf", category: "email", marketing: true, prefixes: ["@mailchimp/"], urls: ["api.mailchimp.com"] },
-  { id: "klaviyo", name: "Klaviyo", country: "US", transfer: "check", category: "email", marketing: true, packages: ["klaviyo-api"], urls: ["a.klaviyo.com"] },
+  { id: "klaviyo", name: "Klaviyo", country: "US", transfer: "dpf", category: "email", marketing: true, packages: ["klaviyo-api"], urls: ["a.klaviyo.com"] },
   { id: "mailerlite", name: "MailerLite", country: "LT", transfer: "eu", category: "email", marketing: true, packages: ["@mailerlite/mailerlite-nodejs"], urls: ["connect.mailerlite.com"] },
-  { id: "kit", name: "Kit (ConvertKit)", country: "US", transfer: "check", category: "email", marketing: true, urls: ["api.convertkit.com", "api.kit.com"] },
-  { id: "activecampaign", name: "ActiveCampaign", country: "US", transfer: "check", category: "email", marketing: true, packages: ["@activecampaign/activecampaign-api"], urls: ["api-us1.com"] },
+  { id: "kit", name: "Kit (ConvertKit)", country: "US", transfer: "dpf", category: "email", marketing: true, urls: ["api.convertkit.com", "api.kit.com"] },
+  { id: "activecampaign", name: "ActiveCampaign", country: "US", transfer: "dpf", category: "email", marketing: true, packages: ["@activecampaign/activecampaign-api"], urls: ["api-us1.com"] },
   { id: "twilio", name: "Twilio", country: "US", transfer: "dpf", urls: ["api.twilio.com"], category: "sms", packages: ["twilio"] },
   // AI
   { id: "openai", name: "OpenAI", country: "US", transfer: "check", category: "ai", packages: ["openai", "@ai-sdk/openai", "@langchain/openai", "@llamaindex/openai"], prefixes: ["@openai/"], urls: ["api.openai.com"], code: [/\b(ChatOpenAI|OpenAIEmbeddings|OpenAILLM)\s*\(/], env: ["OPENAI_API_KEY"] },
@@ -50,14 +51,14 @@ export const VENDORS = [
   // Spreadsheets and no-code stores
   { id: "google-sheets", name: "Google Sheets", country: "US", transfer: "dpf", category: "spreadsheet", packages: ["google-spreadsheet"], code: [/sheets\.spreadsheets\.values\.(append|update|batchUpdate)/, /google\.sheets\(/], urls: ["sheets.googleapis.com"] },
   { id: "airtable", name: "Airtable", country: "US", transfer: "check", category: "spreadsheet", packages: ["airtable"], urls: ["api.airtable.com"] },
-  { id: "notion", name: "Notion", country: "US", transfer: "check", category: "spreadsheet", packages: ["@notionhq/client"], urls: ["api.notion.com"] },
+  { id: "notion", name: "Notion", country: "US", transfer: "dpf", category: "spreadsheet", packages: ["@notionhq/client"], urls: ["api.notion.com"] },
   // Auth
-  { id: "clerk", name: "Clerk", country: "US", transfer: "check", category: "auth", prefixes: ["@clerk/"], urls: ["api.clerk.com", ".clerk.accounts.dev"] },
-  { id: "auth0", name: "Auth0 (Okta)", country: "US", transfer: "check", category: "auth", packages: ["@auth0/nextjs-auth0", "auth0", "@auth0/auth0-react"], urls: [".auth0.com/oauth", ".auth0.com/api"] },
+  { id: "clerk", name: "Clerk", country: "US", transfer: "dpf", category: "auth", prefixes: ["@clerk/"], urls: ["api.clerk.com", ".clerk.accounts.dev"] },
+  { id: "auth0", name: "Auth0 (Okta)", country: "US", transfer: "dpf", category: "auth", packages: ["@auth0/nextjs-auth0", "auth0", "@auth0/auth0-react"], urls: [".auth0.com/oauth", ".auth0.com/api"] },
   // Analytics, monitoring, tracking
-  { id: "sentry", name: "Sentry", country: "US (EU region available)", transfer: "check", category: "monitoring", prefixes: ["@sentry/"], urls: [".ingest.sentry.io", ".ingest.us.sentry.io", ".ingest.de.sentry.io"] },
-  { id: "posthog", name: "PostHog", country: "US (EU region available)", transfer: "check", category: "analytics", packages: ["posthog-js", "posthog-node"], urls: ["i.posthog.com", "app.posthog.com"] },
-  { id: "mixpanel", name: "Mixpanel", country: "US", transfer: "check", category: "analytics", packages: ["mixpanel-browser", "mixpanel"], urls: ["api.mixpanel.com", "api-eu.mixpanel.com", "cdn.mxpnl.com"] },
+  { id: "sentry", name: "Sentry", country: "US (EU region available)", transfer: "dpf", category: "monitoring", prefixes: ["@sentry/"], urls: [".ingest.sentry.io", ".ingest.us.sentry.io", ".ingest.de.sentry.io"] },
+  { id: "posthog", name: "PostHog", country: "US (EU region available)", transfer: "dpf", category: "analytics", packages: ["posthog-js", "posthog-node"], urls: ["i.posthog.com", "app.posthog.com"] },
+  { id: "mixpanel", name: "Mixpanel", country: "US", transfer: "dpf", category: "analytics", packages: ["mixpanel-browser", "mixpanel"], urls: ["api.mixpanel.com", "api-eu.mixpanel.com", "cdn.mxpnl.com"] },
   { id: "segment", name: "Segment (Twilio)", country: "US", transfer: "dpf", category: "analytics", prefixes: ["@segment/"], urls: ["cdn.segment.com"] },
   { id: "google-analytics", name: "Google Analytics", country: "US", transfer: "dpf", category: "tracking", packages: ["react-ga4"], urls: ["googletagmanager.com", "google-analytics.com"] },
   { id: "meta-pixel", name: "Meta Pixel", country: "US", transfer: "dpf", category: "tracking", urls: ["connect.facebook.net"] },
@@ -69,11 +70,11 @@ export const VENDORS = [
   { id: "pipedrive", name: "Pipedrive", country: "EE/US", transfer: "dpf", category: "crm", packages: ["pipedrive"], urls: ["api.pipedrive.com", ".pipedrive.com/api"] },
   { id: "economic", name: "e-conomic (Visma)", country: "DK", transfer: "eu", category: "accounting", urls: ["restapi.e-conomic.com", "apis.e-conomic.com"] },
   { id: "dinero", name: "Dinero (Visma)", country: "DK", transfer: "eu", category: "accounting", urls: ["api.dinero.dk"] },
-  { id: "cloudinary", name: "Cloudinary", country: "US", transfer: "check", category: "storage", packages: ["cloudinary", "next-cloudinary"], urls: ["api.cloudinary.com"] },
+  { id: "cloudinary", name: "Cloudinary", country: "US", transfer: "dpf", category: "storage", packages: ["cloudinary", "next-cloudinary"], urls: ["api.cloudinary.com"] },
   { id: "uploadthing", name: "UploadThing", country: "US", transfer: "check", category: "storage", packages: ["uploadthing", "@uploadthing/react"] },
   { id: "lovable-ai", name: "Lovable AI Gateway", country: "SE (forwards to US model providers)", transfer: "check", category: "ai", urls: ["ai.gateway.lovable.dev"], env: ["LOVABLE_API_KEY"] },
-  { id: "elevenlabs", name: "ElevenLabs", country: "US", transfer: "check", category: "ai", packages: ["elevenlabs", "@elevenlabs/elevenlabs-js"], urls: ["api.elevenlabs.io"] },
-  { id: "zapier", name: "Zapier", country: "US", transfer: "check", category: "automation", urls: ["hooks.zapier.com"] },
+  { id: "elevenlabs", name: "ElevenLabs", country: "US", transfer: "dpf", category: "ai", packages: ["elevenlabs", "@elevenlabs/elevenlabs-js"], urls: ["api.elevenlabs.io"] },
+  { id: "zapier", name: "Zapier", country: "US", transfer: "dpf", category: "automation", urls: ["hooks.zapier.com"] },
   { id: "make", name: "Make", country: "CZ", transfer: "eu", category: "automation", urls: ["hook.eu1.make.com", "hook.eu2.make.com", "hook.make.com", "hook.integromat.com"] },
   { id: "make-us", name: "Make (US region)", country: "US", transfer: "check", category: "automation", urls: ["hook.us1.make.com", "hook.us2.make.com"] },
   { id: "formspree", name: "Formspree", country: "US", transfer: "check", category: "forms", urls: ["formspree.io"], packages: ["@formspree/react"] },
@@ -97,7 +98,7 @@ export const VENDORS = [
   { id: "ollama", name: "Ollama (local models)", country: "your own machine or server", transfer: "self-hosted", category: "ai", packages: ["ollama", "ollama-ai-provider", "@langchain/ollama"], urls: ["localhost:11434", "127.0.0.1:11434"] },
   // Voice
   { id: "deepgram", name: "Deepgram", country: "US", transfer: "check", category: "ai", packages: ["@deepgram/sdk"], urls: ["api.deepgram.com"], env: ["DEEPGRAM_API_KEY"] },
-  { id: "assemblyai", name: "AssemblyAI", country: "US (EU endpoint available)", transfer: "check", category: "ai", packages: ["assemblyai"], urls: ["api.assemblyai.com"], env: ["ASSEMBLYAI_API_KEY"] },
+  { id: "assemblyai", name: "AssemblyAI", country: "US (EU endpoint available)", transfer: "dpf", category: "ai", packages: ["assemblyai"], urls: ["api.assemblyai.com"], env: ["ASSEMBLYAI_API_KEY"] },
   { id: "vapi", name: "Vapi", country: "US", transfer: "check", category: "ai", packages: ["@vapi-ai/web", "@vapi-ai/server-sdk"], urls: ["api.vapi.ai"], env: ["VAPI_API_KEY"] },
   // Vector databases: embeddings of people's text are personal data too
   { id: "pinecone", name: "Pinecone", country: "US (EU region available)", transfer: "check", category: "vector", packages: ["@pinecone-database/pinecone", "@langchain/pinecone"], urls: [".pinecone.io"], env: ["PINECONE_API_KEY"] },
@@ -116,8 +117,8 @@ export const VENDORS = [
   { id: "viber", name: "Rakuten Viber", country: "LU", transfer: "eu", category: "messaging", packages: ["viber-bot"], urls: ["chatapi.viber.com"] },
   { id: "groq", name: "Groq", country: "US", transfer: "check", category: "ai", packages: ["groq-sdk", "@ai-sdk/groq"], urls: ["api.groq.com"], env: ["GROQ_API_KEY"] },
   { id: "langsmith", name: "LangSmith (LangChain)", country: "US (EU region available)", transfer: "check", category: "monitoring", packages: ["langsmith"], urls: ["api.smith.langchain.com"], env: ["LANGCHAIN_API_KEY", "LANGSMITH_API_KEY"] },
-  { id: "render", name: "Render", country: "US (EU region available)", transfer: "check", category: "hosting", files: ["render.yaml"] },
-  { id: "railway", name: "Railway", country: "US (EU region available)", transfer: "check", category: "hosting", files: ["railway.json", "railway.toml", "railway.yml", "railway.yaml"] },
+  { id: "render", name: "Render", country: "US (EU region available)", transfer: "dpf", category: "hosting", files: ["render.yaml"] },
+  { id: "railway", name: "Railway", country: "US (EU region available)", transfer: "dpf", category: "hosting", files: ["railway.json", "railway.toml", "railway.yml", "railway.yaml"] },
   { id: "heroku", name: "Heroku (Salesforce)", country: "US (EU region available)", transfer: "dpf", category: "hosting", urls: ["herokuapp.com"] },
   { id: "xero", name: "Xero", country: "NZ/US", transfer: "check", category: "accounting", packages: ["xero-node"], urls: ["api.xero.com"] },
   { id: "clicksend", name: "ClickSend", country: "AU", transfer: "check", category: "sms", packages: ["clicksend"], urls: ["rest.clicksend.com"] },
@@ -181,7 +182,7 @@ export const VENDORS = [
   { id: "penneo", name: "Penneo", country: "DK", transfer: "eu", category: "signing", urls: ["app.penneo.com/api"] },
   { id: "docusign", name: "DocuSign", country: "US (EU region available)", transfer: "check", category: "signing", packages: ["docusign-esign"], urls: ["docusign.net/restapi", "account.docusign.com"] },
   // SMS, push and chat
-  { id: "vonage", name: "Vonage (Ericsson)", country: "US", transfer: "check", category: "sms", packages: ["nexmo"], prefixes: ["@vonage/"], urls: ["rest.nexmo.com", "api.nexmo.com"] },
+  { id: "vonage", name: "Vonage (Ericsson)", country: "US", transfer: "dpf", category: "sms", packages: ["nexmo"], prefixes: ["@vonage/"], urls: ["rest.nexmo.com", "api.nexmo.com"] },
   { id: "sinch", name: "Sinch", country: "SE/US", transfer: "check", category: "sms", prefixes: ["@sinch/"], urls: [".api.sinch.com"] },
   { id: "messagebird", name: "Bird (MessageBird)", country: "NL", transfer: "eu", category: "sms", packages: ["messagebird"], urls: ["rest.messagebird.com", "api.bird.com"] },
   { id: "plivo", name: "Plivo", country: "US", transfer: "dpf", category: "sms", packages: ["plivo"], urls: ["api.plivo.com"] },
@@ -228,7 +229,7 @@ export const VENDORS = [
   { id: "axiom", name: "Axiom", country: "US (EU region available)", transfer: "dpf", category: "monitoring", packages: ["next-axiom"], prefixes: ["@axiomhq/"], urls: ["api.axiom.co"] },
   { id: "raygun", name: "Raygun", country: "NZ", transfer: "check", category: "monitoring", packages: ["raygun", "raygun4js"], urls: ["api.raygun.com"] },
   { id: "flare", name: "Flare (Spatie)", country: "BE", transfer: "eu", category: "monitoring", prefixes: ["@flareapp/"], urls: ["flareapp.io/api"] },
-  { id: "launchdarkly", name: "LaunchDarkly", country: "US (EU region available)", transfer: "check", category: "feature-flags", packages: ["launchdarkly-js-client-sdk", "launchdarkly-react-client-sdk"], prefixes: ["@launchdarkly/"], urls: ["app.launchdarkly.com/api"] },
+  { id: "launchdarkly", name: "LaunchDarkly", country: "US (EU region available)", transfer: "dpf", category: "feature-flags", packages: ["launchdarkly-js-client-sdk", "launchdarkly-react-client-sdk"], prefixes: ["@launchdarkly/"], urls: ["app.launchdarkly.com/api"] },
   // Files, content, maps and jobs
   { id: "imagekit", name: "ImageKit", country: "IN/US", transfer: "check", category: "storage", packages: ["imagekit", "imagekitio-react", "imagekitio-next"], prefixes: ["@imagekit/"], urls: ["upload.imagekit.io", "ik.imagekit.io"] },
   { id: "bunny", name: "bunny.net", country: "SI", transfer: "eu", category: "storage", urls: ["storage.bunnycdn.com", "video.bunnycdn.com", ".b-cdn.net"] },

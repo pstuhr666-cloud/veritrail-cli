@@ -30,7 +30,7 @@ npx veritrail-cli rules                # all rules
 ✗ risk  VT-RLS-001   Table with personal data and no Row Level Security
         supabase/migrations/001_init.sql:3  Table profiles (email, name)
 ! warn  VT-VEN-001   Non-EU vendor without a verified transfer basis
-        src/lib/mail.ts:1  Resend – US
+        src/lib/db.ts:1  Supabase – US (EU region selectable)
 
 Data map  4 processing activities · 5 vendors (Supabase, Stripe, Resend, OpenAI, Vercel)
 Findings  1 risk · 3 warn · 2 info
@@ -141,7 +141,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pstuhr666-cloud/veritrail-cli@v0.13.1
+      - uses: pstuhr666-cloud/veritrail-cli@v0.13.2
         with:
           fail-on: risk            # risk, warn or never
           # project: my-app        # optional: upload to Veritrail (see below)
@@ -177,7 +177,7 @@ npx veritrail-cli scan --no-write --upload --project my-app
 - Browser storage and forms are checked in JavaScript/TypeScript only. Personal data in logs, tokens written to files and hard-coded passwords are checked in every supported language.
 - The cloud region of some services (e.g. a Supabase cloud project) is chosen in their dashboard and cannot be seen in the code – record it with `# human` in privacy.yaml.
 - Settings made only in a dashboard (e.g. Row Level Security switched on without a migration) are not visible.
-- Transfer bases in the vendor catalogue are marked `dpf` only where they are well known; everything else says `check`.
+- Vendors are marked `dpf` when we found them on the EU-U.S. Data Privacy Framework list (last checked 26 December 2026) and the certification covers the service. Other vendors outside the EU say `check`. Certifications run out, so check the [official list](https://www.dataprivacyframework.gov/list) before you rely on one.
 - Veritrail documents what your code does. It is not legal advice.
 
 ## Veritrail

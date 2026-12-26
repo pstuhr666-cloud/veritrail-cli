@@ -14,11 +14,11 @@ function fixture() {
   const dir = mkdtempSync(path.join(tmpdir(), "vt-drift-"));
   mkdirSync(path.join(dir, "src"));
   mkdirSync(path.join(dir, "supabase/migrations"), { recursive: true });
-  writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "drift", dependencies: { "@supabase/supabase-js": "2", resend: "4" } }, null, 2));
+  writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "drift", dependencies: { "@supabase/supabase-js": "2", pusher: "5" } }, null, 2));
   writeFileSync(path.join(dir, "supabase/migrations/001.sql"), "create table bookings (id uuid primary key, email text, phone text);\nalter table bookings enable row level security;\n");
   // Users sign in with Supabase Auth, so the app has accounts (and VT-DSR-001 applies).
   writeFileSync(path.join(dir, "src/db.ts"), "import { createClient } from \"@supabase/supabase-js\";\nexport const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY);\nexport const me = () => sb.auth.getUser();\n");
-  writeFileSync(path.join(dir, "src/mail.ts"), "// veritrail-ignore VT-VEN-001: SCCs signed with Resend\nimport { Resend } from \"resend\";\nexport const r = new Resend(process.env.RESEND_API_KEY);\n");
+  writeFileSync(path.join(dir, "src/mail.ts"), "// veritrail-ignore VT-VEN-001: SCCs signed with Pusher\nimport Pusher from \"pusher\";\nexport const r = new Pusher({ key: process.env.PUSHER_KEY });\n");
   return dir;
 }
 
@@ -50,7 +50,7 @@ test("# human values, custom vendors and ignore entries survive rescans", () => 
   assert.equal(twice, once, "the second rescan changes nothing");
   const json = JSON.parse(run(dir, "--no-write", "--json"));
   assert.ok(json.suppressed.some((f) => f.rule === "VT-DSR-001"), "privacy.yaml ignore applies");
-  assert.ok(json.suppressed.some((f) => f.rule === "VT-VEN-001" && f.vendor === "resend"), "inline ignore applies");
+  assert.ok(json.suppressed.some((f) => f.rule === "VT-VEN-001" && f.vendor === "pusher"), "inline ignore applies");
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -77,7 +77,7 @@ test("human values whose table or vendor is gone are kept as comments and come b
   run(dir);
   const file = path.join(dir, "privacy.yaml");
   let y = readFileSync(file, "utf8").replace(/purpose: "TODO: why is this data processed\?"   # human/, 'purpose: "Bookings"   # human');
-  const i = y.indexOf("id: resend"), j = y.indexOf('dpa: "TODO', i);
+  const i = y.indexOf("id: pusher"), j = y.indexOf('dpa: "TODO', i);
   y = y.slice(0, j) + "dpa: yes   # human" + y.slice(y.indexOf("\n", j));
   writeFileSync(file, y);
   const sql = path.join(dir, "supabase/migrations/001.sql");
@@ -87,7 +87,7 @@ test("human values whose table or vendor is gone are kept as comments and come b
   run(dir); run(dir);
   const gone = readFileSync(file, "utf8");
   assert.match(gone, /^#   processing:bookings\.purpose: "Bookings"$/m);
-  assert.match(gone, /^#   vendors:resend\.dpa: yes$/m);
+  assert.match(gone, /^#   vendors:pusher\.dpa: yes$/m);
   writeFileSync(sql, readFileSync(sql, "utf8").replaceAll("appointments", "bookings"));
   run(dir);
   const back = readFileSync(file, "utf8");
