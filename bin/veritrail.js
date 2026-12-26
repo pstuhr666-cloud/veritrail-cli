@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "../src/node-version.js"; // first: an old Node.js gets a clear message
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { listFiles, readFiles } from "../src/files.js";
